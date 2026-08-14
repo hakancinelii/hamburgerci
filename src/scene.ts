@@ -1651,7 +1651,10 @@ export class ShopScene {
     this.parcelGroup = g;
 
     // place a 3D advertising billboard on each large custom plot
-    for (const sp of this.specialPlots) this.makeBillboard(sp.x, sp.z);
+    for (const sp of this.specialPlots) {
+      if (sp.ada === 10) this.makeBillboard(133, 184); // Ada 10 billboard relocated
+      else this.makeBillboard(sp.x, sp.z);
+    }
 
     // ada/parsel search box: type e.g. "5 3" or "A5 P3" and press Enter
     const search = document.createElement("input");
