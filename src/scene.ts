@@ -3,7 +3,7 @@ import { ING_MAP, type IngId } from "./data";
 import type { Customer, GameState } from "./state";
 import { getActive, moodOf } from "./state";
 import { buildKasabaTerrain, KASABA } from "./terrain";
-import { updateCity, makeCar, type CityAnim, ROAD_BANDS } from "./city";
+import { updateCity, makeCar, setHeadlights, type CityAnim, ROAD_BANDS } from "./city";
 
 function makeLabelSprite(text: string): THREE.Sprite {
   const c = document.createElement("canvas");
@@ -193,6 +193,12 @@ export class ShopScene {
   private pointerCount = 0;
   private pinchDist = 0;
   private keys = new Set<string>();
+  driveMode = false;
+  playerCar: THREE.Group | null = null;
+  private playerSpeed = 0;
+  private playerHeading = 0;
+  private driveHud: HTMLElement | null = null;
+  private driveBtn: HTMLButtonElement | null = null;
   hover = new THREE.Vector2();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private coordGroup: THREE.Group | null = null;
@@ -265,15 +271,19 @@ export class ShopScene {
       this.keys.add(k);
       if (k === "g") this.toggleCoords();
       if (k === "p") this.toggleParcels();
+      if (k === "c" && !e.repeat) this.toggleDrive();
+      if (k === "escape") this.exitDrive();
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.key.toLowerCase()));
     this.setupCoords(container);
     this.setupParcels(container);
+    this.setupDrive(container);
   }
 
   bindCameraControls() {
     const el = this.renderer.domElement;
     el.addEventListener("pointerdown", (e) => {
+      if (this.driveMode) return;
       const rect = this.renderer.domElement.getBoundingClientRect();
       this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -506,6 +516,91 @@ export class ShopScene {
   toggleCoords() {
     this.coordVisible = !this.coordVisible;
     if (this.coordGroup) this.coordGroup.visible = this.coordVisible;
+  }
+
+  private setupDrive(container: HTMLElement) {
+    const pc = makeCar(0xc0392b, 0);
+    pc.position.set(0, 0, 14);
+    this.playerHeading = 0;
+    pc.rotation.y = 0;
+    setHeadlights(pc, true);
+    this.scene.add(pc);
+    this.playerCar = pc;
+
+    const btn = document.createElement("button");
+    btn.textContent = "Sür (C)";
+    btn.style.cssText =
+      "position:fixed;right:10px;bottom:10px;z-index:200;padding:9px 12px;cursor:pointer;" +
+      "font:14px ui-monospace,monospace;border-radius:8px;border:1px solid #5d4037;" +
+      "background:#fff3e0;color:#3d2b1f;";
+    btn.addEventListener("click", () => this.toggleDrive());
+    container.appendChild(btn);
+    this.driveBtn = btn;
+
+    const hud = document.createElement("div");
+    hud.style.cssText =
+      "position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:200;" +
+      "padding:7px 12px;background:rgba(0,0,0,0.6);color:#ffe082;font:13px ui-monospace,monospace;" +
+      "border-radius:8px;display:none;pointer-events:none;";
+    hud.textContent = "Sürüş modu  •  W A S D / Ok tuşları  •  C ile çık";
+    container.appendChild(hud);
+    this.driveHud = hud;
+  }
+
+  private toggleDrive() {
+    this.driveMode = !this.driveMode;
+    if (this.driveHud) this.driveHud.style.display = this.driveMode ? "block" : "none";
+    if (this.driveBtn) this.driveBtn.textContent = this.driveMode ? "Bırak (C)" : "Sür (C)";
+    if (this.driveMode && this.playerCar) {
+      this.camTarget.set(this.playerCar.position.x, 1.2, this.playerCar.position.z);
+      this.playerSpeed = 0;
+    }
+  }
+
+  private exitDrive() {
+    if (!this.driveMode) return;
+    this.driveMode = false;
+    if (this.driveHud) this.driveHud.style.display = "none";
+    if (this.driveBtn) this.driveBtn.textContent = "Sür (C)";
+  }
+
+  private updateDrive(dt: number) {
+    const car = this.playerCar!;
+    const accel = 16;
+    const maxF = 26;
+    const maxR = 9;
+    const turn = 2.4;
+    const damp = 0.94;
+
+    let input = 0;
+    if (this.keys.has("w") || this.keys.has("arrowup")) input += 1;
+    if (this.keys.has("s") || this.keys.has("arrowdown")) input -= 1;
+    if (input > 0) this.playerSpeed += accel * dt;
+    else if (input < 0) this.playerSpeed -= accel * dt;
+    else this.playerSpeed *= Math.pow(damp, dt * 60);
+    this.playerSpeed = THREE.MathUtils.clamp(this.playerSpeed, -maxR, maxF);
+
+    let steer = 0;
+    if (this.keys.has("a") || this.keys.has("arrowleft")) steer += 1;
+    if (this.keys.has("d") || this.keys.has("arrowright")) steer -= 1;
+    if (steer !== 0 && Math.abs(this.playerSpeed) > 0.25) {
+      const grip = Math.min(1, Math.abs(this.playerSpeed) / 4);
+      this.playerHeading += steer * turn * dt * Math.sign(this.playerSpeed) * grip;
+    }
+
+    const fx = Math.cos(this.playerHeading);
+    const fz = -Math.sin(this.playerHeading);
+    car.position.x = THREE.MathUtils.clamp(car.position.x + fx * this.playerSpeed * dt, -290, 290);
+    car.position.z = THREE.MathUtils.clamp(car.position.z + fz * this.playerSpeed * dt, -290, 290);
+    car.rotation.y = this.playerHeading;
+    car.position.y = Math.abs(Math.sin(this.animT * 8 + car.position.x)) * 0.015;
+
+    const dist = 9;
+    const height = 5;
+    const look = 7;
+    const desired = new THREE.Vector3(car.position.x - fx * dist, height, car.position.z - fz * dist);
+    this.camera.position.lerp(desired, 1 - Math.pow(0.0006, dt));
+    this.camera.lookAt(car.position.x + fx * look, 1.4, car.position.z + fz * look);
   }
 
   updateCoordHud() {
@@ -2357,7 +2452,7 @@ this.steamParticles = new THREE.Points(geo, mat);
       mx -= right.x;
       mz -= right.z;
     }
-    if (mx !== 0 || mz !== 0) {
+    if (!this.driveMode && (mx !== 0 || mz !== 0)) {
       const len = Math.hypot(mx, mz);
       const speed = 18 * this.zoom;
       this.camTarget.x = THREE.MathUtils.clamp(this.camTarget.x + (mx / len) * speed * dt, -280, 280);
@@ -2463,19 +2558,23 @@ this.steamParticles = new THREE.Points(geo, mat);
     if (this.menuBoard) this.menuBoard.visible = state.open && state.phase === "play";
     if (this.menuBoard) (this.menuBoard.material as THREE.MeshStandardMaterial).emissiveIntensity = state.open ? 0.25 : 0.0;
 
-    const t = this.animT * 0.12;
-    const R = this.camDist0 * this.zoom;
-    const ce = Math.cos(this.camElevation);
-    const se = Math.sin(this.camElevation);
-    const ca = Math.cos(this.camAzimuth);
-    const sa = Math.sin(this.camAzimuth);
-    this.camera.position.set(
-      this.camTarget.x + R * ce * sa,
-      this.camTarget.y + R * se + Math.sin(t * 0.7) * 0.08,
-      this.camTarget.z + R * ce * ca,
-    );
-    this.camera.position.x += Math.sin(t) * 0.25;
-    this.camera.lookAt(this.camTarget);
+    if (this.driveMode && this.playerCar) {
+      this.updateDrive(dt);
+    } else {
+      const t = this.animT * 0.12;
+      const R = this.camDist0 * this.zoom;
+      const ce = Math.cos(this.camElevation);
+      const se = Math.sin(this.camElevation);
+      const ca = Math.cos(this.camAzimuth);
+      const sa = Math.sin(this.camAzimuth);
+      this.camera.position.set(
+        this.camTarget.x + R * ce * sa,
+        this.camTarget.y + R * se + Math.sin(t * 0.7) * 0.08,
+        this.camTarget.z + R * ce * ca,
+      );
+      this.camera.position.x += Math.sin(t) * 0.25;
+      this.camera.lookAt(this.camTarget);
+    }
 
     // live cursor coordinates + ada/parsel reference in world space
     this.updateCoordHud();
