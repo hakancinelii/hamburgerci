@@ -179,6 +179,7 @@ export function buildCity(scene: THREE.Scene, parent: THREE.Group): CityAnim {
   placeBus(parent, anim, rand);
   buildTrafficLights(parent, anim);
   buildSkyline(parent, rand);
+  buildFootballField(parent);
 
   return anim;
 }
@@ -1610,6 +1611,152 @@ function buildSkyline(g: THREE.Group, rand: () => number) {
       const z = -40 * S * 0.4 + i * 6 * S * 0.35;
       g.add(box(w, h, d, mat(colors[(i + 5) % colors.length], 0.92), x, h / 2, z, false, true));
     }
+  }
+}
+
+// FIFA-standard football pitch: 105m x 68m, centred at (cx, cz)
+function makePitchTexture(): THREE.CanvasTexture {
+  const s = 16; // px per metre
+  const W = 105 * s;
+  const H = 68 * s;
+  const c = document.createElement("canvas");
+  c.width = W;
+  c.height = H;
+  const x = c.getContext("2d")!;
+
+  x.fillStyle = "#2f8f33";
+  x.fillRect(0, 0, W, H);
+  const stripe = 5 * s;
+  for (let i = 0; i * stripe < W; i++) {
+    x.fillStyle = i % 2 === 0 ? "#319635" : "#2c8430";
+    x.fillRect(i * stripe, 0, stripe, H);
+  }
+
+  x.strokeStyle = "#ffffff";
+  x.lineWidth = 0.12 * s;
+  const m = x.lineWidth / 2;
+  const yc = H / 2;
+
+  x.strokeRect(m, m, W - 2 * m, H - 2 * m); // boundary
+  x.beginPath();
+  x.moveTo(W / 2, m);
+  x.lineTo(W / 2, H - m); // halfway line
+  x.stroke();
+  x.beginPath();
+  x.arc(W / 2, yc, 9.15 * s, 0, Math.PI * 2); // centre circle
+  x.stroke();
+  x.fillStyle = "#ffffff";
+  x.beginPath();
+  x.arc(W / 2, yc, 0.3 * s, 0, Math.PI * 2); // centre spot
+  x.fill();
+
+  const penD = 16.5 * s;
+  const penW = 40.32 * s;
+  const gaD = 5.5 * s;
+  const gaW = 18.32 * s;
+  // penalty + goal areas (both ends)
+  x.strokeRect(m, yc - penW / 2, penD, penW);
+  x.strokeRect(m, yc - gaW / 2, gaD, gaW);
+  x.strokeRect(W - m - penD, yc - penW / 2, penD, penW);
+  x.strokeRect(W - m - gaD, yc - gaW / 2, gaD, gaW);
+  // penalty spots
+  x.beginPath();
+  x.arc(11 * s, yc, 0.3 * s, 0, Math.PI * 2);
+  x.fill();
+  x.beginPath();
+  x.arc(W - 11 * s, yc, 0.3 * s, 0, Math.PI * 2);
+  x.fill();
+  // penalty arcs (only the part outside the box)
+  const aa = Math.acos((16.5 - 11) / 9.15);
+  x.beginPath();
+  x.arc(11 * s, yc, 9.15 * s, -aa, aa);
+  x.stroke();
+  x.beginPath();
+  x.arc(W - 11 * s, yc, 9.15 * s, Math.PI - aa, Math.PI + aa);
+  x.stroke();
+  // corner arcs
+  const cr = 1 * s;
+  const arcs = [
+    { cx: m, cy: m, a0: 0, a1: Math.PI / 2 },
+    { cx: W - m, cy: m, a0: Math.PI / 2, a1: Math.PI },
+    { cx: m, cy: H - m, a0: -Math.PI / 2, a1: 0 },
+    { cx: W - m, cy: H - m, a0: Math.PI, a1: Math.PI * 1.5 },
+  ];
+  for (const cc of arcs) {
+    x.beginPath();
+    x.arc(cc.cx, cc.cy, cr, cc.a0, cc.a1);
+    x.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function buildFootballField(g: THREE.Group) {
+  const cx = 0;
+  const cz = -210;
+  const LW = 105;
+  const WD = 68;
+
+  // dark surround
+  const surround = new THREE.Mesh(
+    new THREE.PlaneGeometry(LW + 14, WD + 14),
+    new THREE.MeshStandardMaterial({ color: 0x1f5e23, roughness: 1 }),
+  );
+  surround.rotation.x = -Math.PI / 2;
+  surround.position.set(cx, 0.02, cz);
+  surround.receiveShadow = true;
+  g.add(surround);
+
+  // pitch
+  const pitch = new THREE.Mesh(
+    new THREE.PlaneGeometry(LW, WD),
+    new THREE.MeshStandardMaterial({ map: makePitchTexture(), roughness: 0.95 }),
+  );
+  pitch.rotation.x = -Math.PI / 2;
+  pitch.position.set(cx, 0.03, cz);
+  pitch.receiveShadow = true;
+  g.add(pitch);
+
+  // goals at the two ends
+  const addGoal = (endX: number, outDir: number) => {
+    const gw = 7.32;
+    const gh = 2.44;
+    const gd = 1.8;
+    const white = mat(0xffffff, 0.5);
+    const half = gw / 2;
+    for (const dz of [half, -half]) {
+      g.add(box(0.12, gh, 0.12, white, endX, gh / 2, cz + dz, false, false)); // front posts
+      g.add(box(0.1, gh, 0.1, white, endX + outDir * gd, gh / 2, cz + dz, false, false)); // back posts
+    }
+    g.add(box(0.12, 0.12, gw, white, endX, gh, cz, false, false)); // front crossbar
+    g.add(box(0.1, 0.1, gw, white, endX + outDir * gd, gh, cz, false, false)); // back crossbar
+    const netM = new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, side: THREE.DoubleSide });
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(gd, gh), netM);
+    back.position.set(endX + (outDir * gd) / 2, gh / 2, cz);
+    back.rotation.y = Math.PI / 2;
+    g.add(back);
+    const top = new THREE.Mesh(new THREE.PlaneGeometry(gw, gd), netM);
+    top.rotation.x = Math.PI / 2;
+    top.position.set(endX + (outDir * gd) / 2, gh, cz);
+    g.add(top);
+  };
+  addGoal(cx - LW / 2, -1); // left end (net behind, -x)
+  addGoal(cx + LW / 2, 1); // right end (net behind, +x)
+
+  // corner flags
+  const pole = mat(0xeeeeee, 0.6);
+  const flagM = mat(0xe53935, 0.7);
+  for (const [dx, dz] of [
+    [-LW / 2, -WD / 2],
+    [LW / 2, -WD / 2],
+    [-LW / 2, WD / 2],
+    [LW / 2, WD / 2],
+  ] as const) {
+    g.add(box(0.08, 1.6, 0.08, pole, cx + dx, 0.8, cz + dz, false, false));
+    g.add(box(0.5, 0.32, 0.04, flagM, cx + dx + 0.27, 1.45, cz + dz, false, false));
   }
 }
 
