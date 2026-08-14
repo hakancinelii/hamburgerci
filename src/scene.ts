@@ -197,9 +197,17 @@ export class ShopScene {
   playerCar: THREE.Group | null = null;
   private playerSpeed = 0;
   private playerHeading = 0;
+  private playerSteer = 0;
   private driveHud: HTMLElement | null = null;
   private driveBtn: HTMLButtonElement | null = null;
   hover = new THREE.Vector2();
+  private audioCtx: AudioContext | null = null;
+  private musicGain: GainNode | null = null;
+  private musicOn = false;
+  private musicTimer: number | null = null;
+  private nextNote = 0;
+  private beat = 0;
+  private musicBtn: HTMLButtonElement | null = null;
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private coordGroup: THREE.Group | null = null;
   private hudEl: HTMLElement | null = null;
@@ -272,12 +280,14 @@ export class ShopScene {
       if (k === "g") this.toggleCoords();
       if (k === "p") this.toggleParcels();
       if (k === "c" && !e.repeat) this.toggleDrive();
+      if (k === "m" && !e.repeat) this.toggleMusic();
       if (k === "escape") this.exitDrive();
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.key.toLowerCase()));
     this.setupCoords(container);
     this.setupParcels(container);
     this.setupDrive(container);
+    this.setupAudio(container);
   }
 
   bindCameraControls() {
@@ -569,7 +579,7 @@ export class ShopScene {
     const accel = 16;
     const maxF = 26;
     const maxR = 9;
-    const turn = 2.4;
+    const turn = 1.6;
     const damp = 0.94;
 
     let input = 0;
@@ -580,12 +590,13 @@ export class ShopScene {
     else this.playerSpeed *= Math.pow(damp, dt * 60);
     this.playerSpeed = THREE.MathUtils.clamp(this.playerSpeed, -maxR, maxF);
 
-    let steer = 0;
-    if (this.keys.has("a") || this.keys.has("arrowleft")) steer += 1;
-    if (this.keys.has("d") || this.keys.has("arrowright")) steer -= 1;
-    if (steer !== 0 && Math.abs(this.playerSpeed) > 0.25) {
-      const grip = Math.min(1, Math.abs(this.playerSpeed) / 4);
-      this.playerHeading += steer * turn * dt * Math.sign(this.playerSpeed) * grip;
+    let targetSteer = 0;
+    if (this.keys.has("a") || this.keys.has("arrowleft")) targetSteer += 1;
+    if (this.keys.has("d") || this.keys.has("arrowright")) targetSteer -= 1;
+    this.playerSteer += (targetSteer - this.playerSteer) * Math.min(1, dt * 5);
+    if (Math.abs(this.playerSpeed) > 0.25) {
+      const grip = Math.min(1, Math.abs(this.playerSpeed) / 6);
+      this.playerHeading += this.playerSteer * turn * dt * Math.sign(this.playerSpeed) * grip;
     }
 
     const fx = Math.cos(this.playerHeading);
@@ -601,6 +612,79 @@ export class ShopScene {
     const desired = new THREE.Vector3(car.position.x - fx * dist, height, car.position.z - fz * dist);
     this.camera.position.lerp(desired, 1 - Math.pow(0.0006, dt));
     this.camera.lookAt(car.position.x + fx * look, 1.4, car.position.z + fz * look);
+  }
+
+  private setupAudio(container: HTMLElement) {
+    const btn = document.createElement("button");
+    btn.textContent = "Müzik (M)";
+    btn.style.cssText =
+      "position:fixed;right:10px;bottom:46px;z-index:200;padding:9px 12px;cursor:pointer;" +
+      "font:14px ui-monospace,monospace;border-radius:8px;border:1px solid #1565c0;" +
+      "background:#e3f2fd;color:#0d47a1;";
+    btn.addEventListener("click", () => this.toggleMusic());
+    container.appendChild(btn);
+    this.musicBtn = btn;
+  }
+
+  private toggleMusic() {
+    if (!this.audioCtx) {
+      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      this.audioCtx = new Ctx();
+      this.musicGain = this.audioCtx.createGain();
+      this.musicGain.gain.value = 0.12;
+      this.musicGain.connect(this.audioCtx.destination);
+    }
+    void this.audioCtx.resume();
+    this.musicOn = !this.musicOn;
+    if (this.musicBtn) this.musicBtn.textContent = this.musicOn ? "Müzik kapalı (M)" : "Müzik (M)";
+    if (this.musicOn) {
+      this.nextNote = this.audioCtx.currentTime + 0.1;
+      this.beat = 0;
+      this.scheduleMusic();
+    } else if (this.musicTimer !== null) {
+      clearTimeout(this.musicTimer);
+      this.musicTimer = null;
+    }
+  }
+
+  private scheduleMusic() {
+    if (!this.audioCtx || !this.musicGain || !this.musicOn) return;
+    const beatDur = 0.5;
+    while (this.nextNote < this.audioCtx.currentTime + 0.25) {
+      this.playBeat(this.nextNote);
+      this.nextNote += beatDur;
+      this.beat++;
+    }
+    this.musicTimer = window.setTimeout(() => this.scheduleMusic(), 60);
+  }
+
+  private playBeat(t: number) {
+    if (!this.audioCtx || !this.musicGain) return;
+    const prog = [
+      [220.0, 261.63, 329.63],
+      [174.61, 220.0, 261.63],
+      [261.63, 329.63, 392.0],
+      [196.0, 246.94, 293.66],
+    ];
+    const chord = prog[Math.floor(this.beat / 4) % prog.length];
+    const idx = this.beat % 4;
+    if (idx === 0) this.tone(t, chord[0] / 2, 1.6, "sine", 0.5);
+    this.tone(t, chord[idx], 0.45, "triangle", 0.32);
+  }
+
+  private tone(t: number, freq: number, dur: number, type: OscillatorType, gain: number) {
+    if (!this.audioCtx || !this.musicGain) return;
+    const o = this.audioCtx.createOscillator();
+    const g = this.audioCtx.createGain();
+    o.type = type;
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(gain, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g);
+    g.connect(this.musicGain);
+    o.start(t);
+    o.stop(t + dur + 0.05);
   }
 
   updateCoordHud() {
