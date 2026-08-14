@@ -25,17 +25,6 @@ function makeLabelSprite(text: string): THREE.Sprite {
   return sp;
 }
 
-function box(
-  w: number, h: number, d: number, m: THREE.Material,
-  x: number, y: number, z: number, cast = true, receive = true,
-): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
-  mesh.position.set(x, y, z);
-  mesh.castShadow = cast;
-  mesh.receiveShadow = receive;
-  return mesh;
-}
-
 
 interface CustMesh {
   id: number;
@@ -228,7 +217,10 @@ export class ShopScene {
   private ballVel = new THREE.Vector3();
   private spaceWasDown = false;
   private footballBtn: HTMLButtonElement | null = null;
-  private fieldCenter = new THREE.Vector3(0, 0, -230);
+  private fieldCenter = new THREE.Vector3(70, 0, -125);
+  private pay = { mode: 6, fee: 100, started: false, finished: false, winner: 0 };
+  private payEl: HTMLElement | null = null;
+  private payOverlay: HTMLElement | null = null;
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private coordGroup: THREE.Group | null = null;
   private hudEl: HTMLElement | null = null;
@@ -304,6 +296,7 @@ export class ShopScene {
       if (k === "m" && !e.repeat) this.toggleMusic();
       if (k === "c" && !e.repeat) this.toggleDrive();
       if (k === "f" && !e.repeat) this.toggleFootball();
+      if (k === "b" && !e.repeat) this.togglePayment();
       if (k === "escape") this.exitDrive();
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.key.toLowerCase()));
@@ -312,6 +305,7 @@ export class ShopScene {
     this.setupDrive(container);
     this.setupAudio(container);
     this.setupFootball(container);
+    this.setupPayment(container);
   }
 
   bindCameraControls() {
@@ -801,10 +795,38 @@ export class ShopScene {
   }
 
   private setupFootball(container: HTMLElement) {
-    const av = this.makeAvatar();
+    const blue = 0x1565c0;
+    const red = 0xc62828;
+    const av = this.makeAvatar(blue);
     av.position.set(this.fieldCenter.x, 0, this.fieldCenter.z);
     this.scene.add(av);
     this.avatar = av;
+
+    // static team players for ambience (formation)
+    const aPos: [number, number][] = [
+      [-42, this.fieldCenter.z],
+      [-22, this.fieldCenter.z - 18],
+      [-22, this.fieldCenter.z + 18],
+      [-2, this.fieldCenter.z],
+    ];
+    const bPos: [number, number][] = [
+      [42, this.fieldCenter.z],
+      [22, this.fieldCenter.z - 18],
+      [22, this.fieldCenter.z + 18],
+      [2, this.fieldCenter.z],
+    ];
+    for (const [x, z] of aPos) {
+      const p = this.makeAvatar(blue);
+      p.position.set(x, 0, z);
+      p.rotation.y = Math.PI / 2;
+      this.scene.add(p);
+    }
+    for (const [x, z] of bPos) {
+      const p = this.makeAvatar(red);
+      p.position.set(x, 0, z);
+      p.rotation.y = -Math.PI / 2;
+      this.scene.add(p);
+    }
 
     const ball = new THREE.Mesh(
       new THREE.SphereGeometry(0.35, 18, 14),
@@ -826,21 +848,70 @@ export class ShopScene {
     this.footballBtn = btn;
   }
 
-  private makeAvatar(): THREE.Group {
+  private makeAvatar(jersey = 0x1565c0): THREE.Group {
     const g = new THREE.Group();
-    const skin = new THREE.MeshStandardMaterial({ color: 0xffcc99, roughness: 0.8 });
-    const shirt = new THREE.MeshStandardMaterial({ color: 0x1565c0, roughness: 0.8 });
-    const pants = new THREE.MeshStandardMaterial({ color: 0x212121, roughness: 0.8 });
-    g.add(box(0.5, 0.7, 0.3, shirt, 0, 1.1, 0, false, false));
-    g.add(box(0.32, 0.32, 0.32, skin, 0, 1.65, 0, false, false));
-    const legL = box(0.18, 0.7, 0.2, pants, -0.13, 0.35, 0, false, false);
-    const legR = box(0.18, 0.7, 0.2, pants, 0.13, 0.35, 0, false, false);
-    const armL = box(0.15, 0.6, 0.15, skin, -0.34, 1.1, 0, false, false);
-    const armR = box(0.15, 0.6, 0.15, skin, 0.34, 1.1, 0, false, false);
-    g.add(legL);
-    g.add(legR);
-    g.add(armL);
-    g.add(armR);
+    const M = (c: number, r = 0.8) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
+    const skin = 0xffcc99;
+    const hair = 0x3e2723;
+    const shortsC = 0x101820;
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 20, 16), M(skin, 0.7));
+    head.position.y = 1.6;
+    head.castShadow = true;
+    g.add(head);
+    const hairCap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.18, 20, 16, 0, Math.PI * 2, 0, Math.PI * 0.62),
+      M(hair, 0.95),
+    );
+    hairCap.position.y = 1.62;
+    g.add(hairCap);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.1, 10), M(skin, 0.7));
+    neck.position.y = 1.46;
+    g.add(neck);
+
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.19, 0.42, 6, 14), M(jersey, 0.8));
+    torso.position.y = 1.18;
+    torso.castShadow = true;
+    g.add(torso);
+    const hips = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.1, 4, 12), M(shortsC, 0.85));
+    hips.position.y = 0.9;
+    g.add(hips);
+
+    const mkLeg = (side: number) => {
+      const grp = new THREE.Group();
+      grp.position.set(0.1 * side, 0.86, 0);
+      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.095, 0.32, 4, 10), M(skin, 0.7));
+      thigh.position.y = -0.22;
+      thigh.castShadow = true;
+      grp.add(thigh);
+      const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.28, 4, 10), M(0xffffff, 0.6));
+      shin.position.y = -0.6;
+      grp.add(shin);
+      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.09, 0.27), M(0x111111, 0.5));
+      shoe.position.set(0, -0.78, 0.05);
+      grp.add(shoe);
+      g.add(grp);
+      return grp;
+    };
+    const legL = mkLeg(-1);
+    const legR = mkLeg(1);
+
+    const mkArm = (side: number) => {
+      const grp = new THREE.Group();
+      grp.position.set(0.23 * side, 1.34, 0);
+      const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.26, 4, 8), M(skin, 0.7));
+      upper.position.y = -0.16;
+      upper.castShadow = true;
+      grp.add(upper);
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), M(skin, 0.7));
+      hand.position.y = -0.33;
+      grp.add(hand);
+      g.add(grp);
+      return grp;
+    };
+    const armL = mkArm(-1);
+    const armR = mkArm(1);
+
     g.userData = { legL, legR, armL, armR };
     return g;
   }
@@ -851,6 +922,88 @@ export class ShopScene {
     if (this.footballMode && this.avatar) this.camTarget.set(this.avatar.position.x, 1.2, this.avatar.position.z);
     if (this.footballBtn)
       this.footballBtn.textContent = this.footballMode ? "Futbolu bırak (F)" : "Futbol (F)";
+  }
+
+  private setupPayment(container: HTMLElement) {
+    const btn = document.createElement("button");
+    btn.textContent = "Maç Ücreti (B)";
+    btn.style.cssText =
+      "position:fixed;right:10px;bottom:118px;z-index:200;padding:9px 12px;cursor:pointer;" +
+      "font:14px ui-monospace,monospace;border-radius:8px;border:1px solid #6a1b9a;" +
+      "background:#f3e5f5;color:#4a148c;";
+    btn.addEventListener("click", () => { this.togglePayment(); btn.blur(); });
+    container.appendChild(btn);
+
+    const ov = document.createElement("div");
+    ov.style.cssText =
+      "position:fixed;inset:0;z-index:300;display:none;align-items:center;justify-content:center;" +
+      "background:rgba(0,0,0,0.55);";
+    const panel = document.createElement("div");
+    panel.style.cssText =
+      "width:360px;max-width:92vw;background:#fff;color:#222;border-radius:12px;padding:16px;" +
+      "font:14px ui-monospace,monospace;box-shadow:0 10px 40px rgba(0,0,0,0.4);";
+    ov.appendChild(panel);
+    container.appendChild(ov);
+    this.payEl = panel;
+    this.payOverlay = ov;
+    this.renderPayment();
+  }
+
+  private togglePayment() {
+    if (!this.payOverlay) return;
+    const show = this.payOverlay.style.display !== "flex";
+    this.payOverlay.style.display = show ? "flex" : "none";
+    if (show) this.renderPayment();
+  }
+
+  private renderPayment() {
+    const p = this.payEl;
+    if (!p) return;
+    const s = this.pay;
+    const btn = (id: string, label: string, color: string) =>
+      `<button id="${id}" style="margin:4px 4px 0 0;padding:7px 10px;cursor:pointer;border-radius:7px;border:1px solid ${color};background:#fff;color:${color};font:13px ui-monospace,monospace;">${label}</button>`;
+    let html = `<div style="font-weight:800;font-size:16px;margin-bottom:4px;">⚽ MAÇ ÜCRETİ <span style="font-weight:400;color:#888;">(prototip)</span></div>`;
+    html += `<div style="color:#666;font-size:11px;margin-bottom:10px;">Gerçek ödeme sonra bağlanır (Stripe / Iyzico). Şimdi yerel simülasyon.</div>`;
+
+    if (!s.started) {
+      html += `<div>Mod: ${btn("m6", "3-3 (6)", "#1565c0")} ${btn("m10", "5-5 (10)", "#c62828")}</div>`;
+      html += `<div style="margin:8px 0;">Katılım ücreti: <input id="fee" type="number" value="${s.fee}" style="width:72px;padding:3px;"/> ₺</div>`;
+      html += btn("start", `Maçı Başlat — Herkes Öder (${s.mode} × ${s.fee} = ${s.mode * s.fee}₺)`, "#2e7d32");
+    } else {
+      html += `<div>Pot: <b>${s.mode * s.fee} ₺</b> &nbsp;(${s.mode} oyuncu × ${s.fee}₺)</div>`;
+      if (!s.finished) {
+        html += `<div style="margin-top:10px;">Maç bitti — kazanan:</div>`;
+        html += btn("winA", "Takım A Kazandı", "#1565c0") + btn("winB", "Takım B Kazandı", "#c62828");
+      } else {
+        const winners = s.mode / 2;
+        const losers = s.mode - winners;
+        const each = (losers * s.fee) / winners;
+        html += `<div style="margin-top:8px;color:#2e7d32;"><b>Takım ${s.winner === 1 ? "A" : "B"} kazandı.</b></div>`;
+        html += `<div>Kaybeden ${losers} oyuncunun ${losers * s.fee}₺'si, ${winners} kazanana paylaştırıldı.</div>`;
+        html += `<div>Her kazanan: <b>${each.toFixed(2)} ₺</b> aldı.</div>`;
+      }
+      html += btn("reset", "Yeni Maç", "#555");
+    }
+    html += `<div style="margin-top:12px;text-align:right;">${btn("close", "Kapat", "#999")}</div>`;
+    p.innerHTML = html;
+
+    const q = (id: string) => p.querySelector("#" + id);
+    q("close")?.addEventListener("click", () => this.togglePayment());
+    q("m6")?.addEventListener("click", () => { this.pay.mode = 6; this.renderPayment(); });
+    q("m10")?.addEventListener("click", () => { this.pay.mode = 10; this.renderPayment(); });
+    const feeEl = q("fee") as HTMLInputElement | null;
+    feeEl?.addEventListener("change", () => {
+      const v = parseInt(feeEl.value, 10) || 0;
+      this.pay.fee = v;
+      this.renderPayment();
+    });
+    q("start")?.addEventListener("click", () => { this.pay.started = true; this.renderPayment(); });
+    q("winA")?.addEventListener("click", () => { this.pay.finished = true; this.pay.winner = 1; this.renderPayment(); });
+    q("winB")?.addEventListener("click", () => { this.pay.finished = true; this.pay.winner = 2; this.renderPayment(); });
+    q("reset")?.addEventListener("click", () => {
+      this.pay = { mode: this.pay.mode, fee: this.pay.fee, started: false, finished: false, winner: 0 };
+      this.renderPayment();
+    });
   }
 
   private updateFootball(dt: number) {

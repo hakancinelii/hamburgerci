@@ -600,12 +600,17 @@ function buildBlocks(g: THREE.Group, rand: () => number, anim: CityAnim) {
   const inA11P2 = (lot: Lot) =>
     lot.x >= A11P2.x0 && lot.x <= A11P2.x1 && lot.z >= A11P2.z0 && lot.z <= A11P2.z1;
 
+  // Ada 10 — the football stadium plot; clear all buildings so the pitch fits
+  const ADA10 = { x0: 20, x1: 120, z0: -175, z1: -75 };
+  const inAda10 = (lot: Lot) =>
+    lot.x >= ADA10.x0 && lot.x <= ADA10.x1 && lot.z >= ADA10.z0 && lot.z <= ADA10.z1;
+
   // find the building nearest the requested flag location (world 22,16)
   const FLAG_AT = { x: 22, z: 16 };
   let flagIdx = -1;
   let flagDist = Infinity;
   for (let i = 0; i < lots.length; i++) {
-    if (hitsRoad(lots[i]) || inA11P2(lots[i])) continue;
+    if (hitsRoad(lots[i]) || inA11P2(lots[i]) || inAda10(lots[i])) continue;
     const d = Math.hypot(lots[i].x - FLAG_AT.x, lots[i].z - FLAG_AT.z);
     if (d < flagDist) {
       flagDist = d;
@@ -614,7 +619,7 @@ function buildBlocks(g: THREE.Group, rand: () => number, anim: CityAnim) {
   }
 
   for (let i = 0; i < lots.length; i++) {
-    if (hitsRoad(lots[i]) || inA11P2(lots[i])) continue;
+    if (hitsRoad(lots[i]) || inA11P2(lots[i]) || inAda10(lots[i])) continue;
     g.add(makeBuilding(lots[i], i, rand, i === flagIdx));
     anim.colliders.push({
       minX: lots[i].x - lots[i].w / 2 - 0.4,
@@ -1695,8 +1700,8 @@ function makePitchTexture(): THREE.CanvasTexture {
 }
 
 function buildFootballField(g: THREE.Group) {
-  const cx = 0;
-  const cz = -230;
+  const cx = 70;
+  const cz = -125;
   const LW = 105;
   const WD = 68;
 
