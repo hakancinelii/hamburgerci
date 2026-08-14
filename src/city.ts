@@ -365,7 +365,8 @@ function addTurkishFlagFull(g: THREE.Group, bw: number, bd: number, h: number) {
       roughness: 0.85,
     }),
   );
-  flag.position.set(0, h / 2, bd / 2 + 0.06);
+  flag.position.set(0, h / 2, -bd / 2 - 0.06);
+  flag.rotation.y = Math.PI;
   flag.castShadow = false;
   g.add(flag);
 }
