@@ -356,7 +356,7 @@ function makeTurkishFlagTexture(): THREE.CanvasTexture {
   // star outer r=G/4 at distance G) — crescent tilted 90° as requested
   x.save();
   x.translate(50, 100);
-  x.rotate(-(45 * Math.PI) / 180);
+  x.rotate((90 * Math.PI) / 180);
   x.translate(-50, -100);
   x.fillStyle = "#ffffff";
   x.beginPath();
@@ -426,7 +426,7 @@ function makeTurkishFlagVertTexture(): THREE.CanvasTexture {
   // crescent on TOP, star BELOW, official proportions, crescent tilted 90°
   x.save();
   x.translate(100, 105);
-  x.rotate(-(45 * Math.PI) / 180);
+  x.rotate(0);
   x.translate(-100, -105);
   x.fillStyle = "#ffffff";
   x.beginPath();
