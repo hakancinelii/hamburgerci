@@ -278,7 +278,7 @@ function makeTurkishFlagTexture(): THREE.CanvasTexture {
   // crescent (white disc carved by a red disc), tilted 45° like the Turkish flag
   x.save();
   x.translate(115, 100);
-  x.rotate((45 * Math.PI) / 180);
+  x.rotate((90 * Math.PI) / 180);
   x.translate(-115, -100);
   x.fillStyle = "#ffffff";
   x.beginPath();
@@ -348,7 +348,7 @@ function makeTurkishFlagVertTexture(): THREE.CanvasTexture {
   // crescent near the top, tilted 45° like the Turkish flag
   x.save();
   x.translate(100, 75);
-  x.rotate((45 * Math.PI) / 180);
+  x.rotate((90 * Math.PI) / 180);
   x.translate(-100, -75);
   x.fillStyle = "#ffffff";
   x.beginPath();
