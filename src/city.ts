@@ -275,7 +275,11 @@ function makeTurkishFlagTexture(): THREE.CanvasTexture {
   const x = c.getContext("2d")!;
   x.fillStyle = "#E30A17";
   x.fillRect(0, 0, 300, 200);
-  // crescent (white disc carved by a red disc)
+  // crescent (white disc carved by a red disc), tilted 45° like the Turkish flag
+  x.save();
+  x.translate(115, 100);
+  x.rotate((45 * Math.PI) / 180);
+  x.translate(-115, -100);
   x.fillStyle = "#ffffff";
   x.beginPath();
   x.arc(115, 100, 48, 0, Math.PI * 2);
@@ -284,6 +288,7 @@ function makeTurkishFlagTexture(): THREE.CanvasTexture {
   x.beginPath();
   x.arc(138, 100, 40, 0, Math.PI * 2);
   x.fill();
+  x.restore();
   // star
   drawStar(x, 178, 100, 5, 34, 14);
   const tex = new THREE.CanvasTexture(c);
@@ -340,7 +345,11 @@ function makeTurkishFlagVertTexture(): THREE.CanvasTexture {
   const x = c.getContext("2d")!;
   x.fillStyle = "#E30A17";
   x.fillRect(0, 0, 200, 300);
-  // crescent near the top
+  // crescent near the top, tilted 45° like the Turkish flag
+  x.save();
+  x.translate(100, 75);
+  x.rotate((45 * Math.PI) / 180);
+  x.translate(-100, -75);
   x.fillStyle = "#ffffff";
   x.beginPath();
   x.arc(100, 75, 44, 0, Math.PI * 2);
@@ -349,6 +358,7 @@ function makeTurkishFlagVertTexture(): THREE.CanvasTexture {
   x.beginPath();
   x.arc(124, 75, 37, 0, Math.PI * 2);
   x.fill();
+  x.restore();
   // star below the crescent
   drawStar(x, 100, 195, 5, 36, 15);
   const tex = new THREE.CanvasTexture(c);
