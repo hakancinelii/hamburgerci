@@ -216,7 +216,10 @@ export class ShopScene {
   private avGait = 0;
   private ballVel = new THREE.Vector3();
   private spaceWasDown = false;
+  private passWasDown = false;
   private footballBtn: HTMLButtonElement | null = null;
+  private footHint: HTMLElement | null = null;
+  private footPlayers: THREE.Group[] = [];
   scoreA = 0;
   scoreB = 0;
   private goalCd = 0;
@@ -827,6 +830,7 @@ export class ShopScene {
       p.position.set(x, 0, z);
       p.rotation.y = Math.PI / 2;
       this.scene.add(p);
+      this.footPlayers.push(p);
     }
     for (const [x, z] of bPos) {
       const p = this.makeAvatar(red);
@@ -862,6 +866,16 @@ export class ShopScene {
       "border:1px solid #2e7d32;background:rgba(232,245,233,0.95);color:#1b5e20;text-align:center;";
     container.appendChild(sb);
     this.scoreHud = sb;
+
+    // controls hint (shown only during football mode)
+    const hint = document.createElement("div");
+    hint.style.cssText =
+      "position:fixed;top:52px;left:50%;transform:translateX(-50%);z-index:200;display:none;" +
+      "padding:4px 12px;font:12px ui-monospace,monospace;border-radius:8px;" +
+      "background:rgba(255,255,255,0.85);color:#333;text-align:center;";
+    hint.textContent = "WASD: hareket   ·   BOŞLUK: şut   ·   E: pas   ·   F: çık";
+    container.appendChild(hint);
+    this.footHint = hint;
   }
 
   private updateScoreboard() {
@@ -876,6 +890,30 @@ export class ShopScene {
     if (this.ball) this.ball.position.set(fc.x, 0.35, fc.z);
     this.ballVel.set(0, 0, 0);
     this.goalCd = 1.5;
+  }
+
+  // PAS: topu en yakın takım arkadaşına (mavi) veya bakılan yöne orta sertlikte gönderir
+  private doPass() {
+    if (!this.ball || !this.avatar) return;
+    const bx = this.ball.position.x, bz = this.ball.position.z;
+    let best: THREE.Group | null = null;
+    let bestD = Infinity;
+    for (const p of this.footPlayers) {
+      if (p === this.avatar) continue;
+      const d = Math.hypot(p.position.x - bx, p.position.z - bz);
+      if (d < bestD) { bestD = d; best = p; }
+    }
+    const passSpeed = 14;
+    if (best && bestD < 80) {
+      const dx = best.position.x - bx;
+      const dz = best.position.z - bz;
+      const len = Math.hypot(dx, dz) || 1;
+      this.ballVel.set((dx / len) * passSpeed, 0, (dz / len) * passSpeed);
+    } else {
+      const fx = Math.cos(this.avatarHeading);
+      const fz = -Math.sin(this.avatarHeading);
+      this.ballVel.set(fx * 11, 0, fz * 11);
+    }
   }
 
   private makeAvatar(jersey = 0x1565c0): THREE.Group {
@@ -953,6 +991,7 @@ export class ShopScene {
     if (this.footballBtn)
       this.footballBtn.textContent = this.footballMode ? "Futbolu bırak (F)" : "Futbol (F)";
     if (this.scoreHud) this.scoreHud.style.display = this.footballMode ? "block" : "none";
+    if (this.footHint) this.footHint.style.display = this.footballMode ? "block" : "none";
     if (this.footballMode) {
       this.scoreA = 0;
       this.scoreB = 0;
@@ -1104,10 +1143,17 @@ export class ShopScene {
     this.updateScoreboard();
 
     if (this.keys.has(" ") && !this.spaceWasDown) {
-      this.ballVel.set(fx * 16, 0, fz * 16);
+      // ŞUT: güçlü vuruş, bakılan yöne
+      this.ballVel.set(fx * 22, 0, fz * 22);
       this.spaceWasDown = true;
     }
     if (!this.keys.has(" ")) this.spaceWasDown = false;
+
+    if (this.keys.has("e") && !this.passWasDown) {
+      this.doPass();
+      this.passWasDown = true;
+    }
+    if (!this.keys.has("e")) this.passWasDown = false;
 
     const distC = 6, heightC = 3.6, look = 4;
     const desired = new THREE.Vector3(av.position.x - fx * distC, heightC, av.position.z - fz * distC);
