@@ -3,7 +3,7 @@ import { ING_MAP, type IngId } from "./data";
 import type { Customer, GameState } from "./state";
 import { getActive, moodOf } from "./state";
 import { buildKasabaTerrain, KASABA } from "./terrain";
-import { updateCity, makeCar, type CityAnim } from "./city";
+import { updateCity, makeCar, type CityAnim, ROAD_BANDS } from "./city";
 
 function makeLabelSprite(text: string): THREE.Sprite {
   const c = document.createElement("canvas");
@@ -211,6 +211,13 @@ export class ShopScene {
   private parcelPin: THREE.Mesh | null = null;
   private selectedAda: number | null = null;
   parcelsVisible = false;
+  // large custom plots that live outside the 9x9 grid (one "ada" each)
+  private specialPlots: { ada: number; x: number; z: number; w: number; d: number }[] = [
+    { ada: 10, x: 70, z: -125, w: 100, d: 100 },
+    { ada: 11, x: -59.5, z: 47.5, w: 155, d: 75 },
+  ];
+  // each custom plot is split by roads into numbered "parsels"
+  private specialRects: { ada: number; parsel: number; x0: number; x1: number; z0: number; z1: number }[] = [];
 
   constructor(container: HTMLElement) {
     this.scene = new THREE.Scene();
@@ -221,7 +228,11 @@ export class ShopScene {
     this.camera.position.copy(this.camBase);
     this.camera.lookAt(this.camTarget);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: "high-performance",
+      logarithmicDepthBuffer: true,
+    });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -413,6 +424,53 @@ export class ShopScene {
     this.shopDressing();
     this.outdoorProps();
     this.makeSteam();
+    // the main avenue in front of the shop is named after Atatürk
+    this.makeStreetSign("Mustafa Kemal Atatürk Caddesi", 8.5, 11.5);
+  }
+
+  private makeStreetSign(text: string, x: number, z: number) {
+    const group = new THREE.Group();
+
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.12, 0.12, 4.2, 12),
+      new THREE.MeshStandardMaterial({ color: 0x37474f, metalness: 0.5, roughness: 0.5 }),
+    );
+    pole.position.y = 2.1;
+    pole.castShadow = true;
+    group.add(pole);
+
+    const c = document.createElement("canvas");
+    c.width = 1024;
+    c.height = 160;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "#0d3b66";
+    ctx.fillRect(0, 0, 1024, 160);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, 1008, 144);
+    ctx.fillStyle = "#ffffff";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = "bold 62px sans-serif";
+    ctx.fillText(text, 512, 84);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sign = new THREE.Mesh(
+      new THREE.PlaneGeometry(8, 1.25),
+      new THREE.MeshStandardMaterial({
+        map: tex,
+        side: THREE.DoubleSide,
+        roughness: 0.6,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }),
+    );
+    sign.position.set(0, 3.6, 0.25);
+    group.add(sign);
+
+    group.position.set(x, 0, z);
+    this.scene.add(group);
   }
 
   // world-space reference: a grid (each cell = 5 units = S), origin + intersection axes,
@@ -473,7 +531,7 @@ export class ShopScene {
     const sun = new THREE.DirectionalLight(0xfff2d8, 1.35);
     sun.position.set(8, 16, 10);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(4096, 4096);
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 120;
     sun.shadow.camera.left = -40;
@@ -871,6 +929,18 @@ export class ShopScene {
   // grouped 3x3 into nine "ada" (1..9). This overlay lets you click a plot
   // to select it and read its ada/parsel reference.
   private worldToParcel(x: number, z: number): { ada: number; parsel: number } {
+    for (const sp of this.specialPlots) {
+      if (
+        Math.abs(x - sp.x) <= sp.w / 2 &&
+        Math.abs(z - sp.z) <= sp.d / 2 &&
+        !this.pointInRoad(x, z)
+      ) {
+        const r = this.specialRects.find(
+          (s) => s.ada === sp.ada && x >= s.x0 && x <= s.x1 && z >= s.z0 && z <= s.z1,
+        );
+        if (r) return { ada: r.ada, parsel: r.parsel };
+      }
+    }
     const ix = Math.max(-4, Math.min(4, Math.round(x / 5)));
     const iz = Math.max(-4, Math.min(4, Math.round(z / 5)));
     const col = ix + 4;
@@ -880,7 +950,51 @@ export class ShopScene {
     return { ada, parsel };
   }
 
+  private pointInRoad(x: number, z: number): boolean {
+    for (const b of ROAD_BANDS) {
+      if (b.axis === "x" && x >= b.min && x <= b.max) return true;
+      if (b.axis === "z" && z >= b.min && z <= b.max) return true;
+    }
+    return false;
+  }
+
+  // subtract road bands from a rectangle so a custom "ada" never covers asphalt
+  private clipRectToRoads(
+    x0: number,
+    x1: number,
+    z0: number,
+    z1: number,
+  ): { x0: number; x1: number; z0: number; z1: number }[] {
+    let rects = [{ x0, x1, z0, z1 }];
+    for (const b of ROAD_BANDS) {
+      const next: { x0: number; x1: number; z0: number; z1: number }[] = [];
+      for (const r of rects) {
+        if (b.axis === "x") {
+          if (b.max <= r.x0 || b.min >= r.x1) {
+            next.push(r);
+            continue;
+          }
+          if (b.min > r.x0) next.push({ ...r, x1: b.min });
+          if (b.max < r.x1) next.push({ ...r, x0: b.max });
+        } else {
+          if (b.max <= r.z0 || b.min >= r.z1) {
+            next.push(r);
+            continue;
+          }
+          if (b.min > r.z0) next.push({ ...r, z1: b.min });
+          if (b.max < r.z1) next.push({ ...r, z0: b.max });
+        }
+      }
+      rects = next;
+    }
+    return rects;
+  }
+
   private parcelCenter(ada: number, parsel: number): { x: number; z: number } {
+    const sr = this.specialRects.find((s) => s.ada === ada && s.parsel === parsel);
+    if (sr) return { x: (sr.x0 + sr.x1) / 2, z: (sr.z0 + sr.z1) / 2 };
+    const sp = this.specialPlots.find((s) => s.ada === ada);
+    if (sp) return { x: sp.x, z: sp.z };
     const a = ada - 1;
     const adaRow = Math.floor(a / 3);
     const adaCol = a % 3;
@@ -928,8 +1042,57 @@ export class ShopScene {
         g.add(label);
       }
     }
+
+    // large custom plots (one ada each); each is clipped to roads and every
+    // road-separated piece becomes its own numbered "parsel"
+    const bigBorder = new THREE.LineBasicMaterial({ color: 0x8d6e00, transparent: true, opacity: 0.7 });
+    for (const sp of this.specialPlots) {
+      const rects = this.clipRectToRoads(
+        sp.x - sp.w / 2,
+        sp.x + sp.w / 2,
+        sp.z - sp.d / 2,
+        sp.z + sp.d / 2,
+      );
+      rects.forEach((r, i) => {
+        const parsel = i + 1;
+        this.specialRects.push({ ada: sp.ada, parsel, x0: r.x0, x1: r.x1, z0: r.z0, z1: r.z1 });
+        const w = r.x1 - r.x0;
+        const d = r.z1 - r.z0;
+        const cx = (r.x0 + r.x1) / 2;
+        const cz = (r.z0 + r.z1) / 2;
+        const fill = new THREE.Mesh(
+          new THREE.PlaneGeometry(w - 0.4, d - 0.4),
+          new THREE.MeshBasicMaterial({ color: 0x9ccc65, transparent: true, opacity: 0.1 }),
+        );
+        fill.rotation.x = -Math.PI / 2;
+        fill.position.set(cx, 0.06, cz);
+        fill.userData = { ada: sp.ada, parsel, baseColor: 0x9ccc65, baseOpacity: 0.1 };
+        g.add(fill);
+        this.parcelMeshes.push(fill);
+
+        const hw = w / 2 - 0.2;
+        const hd = d / 2 - 0.2;
+        const outline = [
+          new THREE.Vector3(cx - hw, 0.07, cz - hd),
+          new THREE.Vector3(cx + hw, 0.07, cz - hd),
+          new THREE.Vector3(cx + hw, 0.07, cz + hd),
+          new THREE.Vector3(cx - hw, 0.07, cz + hd),
+          new THREE.Vector3(cx - hw, 0.07, cz - hd),
+        ];
+        g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(outline), bigBorder));
+
+        const label = makeLabelSprite(`A${sp.ada}·P${parsel}`);
+        label.position.set(cx, 2.2, cz);
+        label.scale.set(2.6, 1.3, 1);
+        g.add(label);
+      });
+    }
+
     this.scene.add(g);
     this.parcelGroup = g;
+
+    // place a 3D advertising billboard on each large custom plot
+    for (const sp of this.specialPlots) this.makeBillboard(sp.x, sp.z);
 
     // ada/parsel search box: type e.g. "5 3" or "A5 P3" and press Enter
     const search = document.createElement("input");
@@ -944,7 +1107,8 @@ export class ShopScene {
       const nums = search.value.match(/\d+/g);
       if (!nums || nums.length < 1) return;
       const a = parseInt(nums[0], 10);
-      if (a < 1 || a > 9) return;
+      const maxAda = 9 + this.specialPlots.length;
+      if (a < 1 || a > maxAda) return;
       if (nums.length >= 2) {
         const p = parseInt(nums[1], 10);
         if (p >= 1 && p <= 9) {
@@ -958,6 +1122,26 @@ export class ShopScene {
       }
     });
     container.appendChild(search);
+
+    this.makePrepToggle();
+  }
+
+  private makePrepToggle() {
+    const btn = document.createElement("button");
+    btn.textContent = "✕ Sipariş Tezgâhı";
+    btn.style.cssText =
+      "position:fixed;right:10px;top:56px;z-index:200;padding:7px 10px;cursor:pointer;" +
+      "background:rgba(0,0,0,0.6);color:#ffd0c0;border:1px solid #7a4a3a;border-radius:6px;" +
+      "font:14px ui-monospace,Menlo,Consolas,monospace;outline:none;";
+    btn.addEventListener("click", () => {
+      if (!this.prepGroup) return;
+      const vis = !this.prepGroup.visible;
+      this.prepGroup.visible = vis;
+      if (this.handle) this.handle.visible = vis;
+      btn.textContent = vis ? "✕ Sipariş Tezgâhı" : "▢ Sipariş Tezgâhı";
+      btn.style.color = vis ? "#ffd0c0" : "#9ccc65";
+    });
+    document.body.appendChild(btn);
   }
 
   private clearParcelHighlight() {
@@ -1032,6 +1216,105 @@ export class ShopScene {
     this.parcelsVisible = !this.parcelsVisible;
     if (this.parcelGroup) this.parcelGroup.visible = this.parcelsVisible;
     this.updateCoordHud();
+  }
+
+  private makeAdTexture(): THREE.CanvasTexture {
+    const c = document.createElement("canvas");
+    c.width = 1024;
+    c.height = 512;
+    const ctx = c.getContext("2d")!;
+    const g = ctx.createLinearGradient(0, 0, 1024, 512);
+    g.addColorStop(0, "#ff6f3c");
+    g.addColorStop(1, "#d64545");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 1024, 512);
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 14;
+    ctx.strokeRect(20, 20, 984, 472);
+    ctx.fillStyle = "#fff";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = "bold 110px ui-monospace, monospace";
+    ctx.fillText("REKLAM ALANI", 512, 170);
+    ctx.font = "bold 60px ui-monospace, monospace";
+    ctx.fillText("BURAYA REKLAM VERİLİR", 512, 300);
+    ctx.font = "38px ui-monospace, monospace";
+    ctx.fillText("KİRALIK · FOR RENT · İLETİŞİM", 512, 380);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  // 3D advertising billboard placed on a special plot (Ada 10 etc.)
+  private makeBillboard(x: number, z: number) {
+    const group = new THREE.Group();
+
+    const footing = new THREE.Mesh(
+      new THREE.BoxGeometry(4, 0.6, 4),
+      new THREE.MeshStandardMaterial({ color: 0x9e9e9e, roughness: 0.9 }),
+    );
+    footing.position.y = 0.3;
+    footing.castShadow = true;
+    footing.receiveShadow = true;
+    group.add(footing);
+
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x607d8b, metalness: 0.6, roughness: 0.4 });
+    const poleH = 9;
+    for (const px of [-3, 3]) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, poleH, 12), poleMat);
+      pole.position.set(px, 0.6 + poleH / 2, 0);
+      pole.castShadow = true;
+      group.add(pole);
+    }
+
+    const panelW = 18;
+    const panelH = 9;
+    const frame = new THREE.Mesh(
+      new THREE.BoxGeometry(panelW + 0.8, panelH + 0.8, 0.4),
+      new THREE.MeshStandardMaterial({
+        color: 0x37474f,
+        roughness: 0.6,
+        metalness: 0.3,
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+      }),
+    );
+    frame.position.y = 0.6 + poleH;
+    frame.castShadow = true;
+    group.add(frame);
+
+    const adTex = this.makeAdTexture();
+    const adMat = new THREE.MeshStandardMaterial({
+      map: adTex,
+      emissive: 0xffffff,
+      emissiveMap: adTex,
+      emissiveIntensity: 0.4,
+      roughness: 0.7,
+    });
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(panelW, panelH), adMat);
+    face.position.set(0, 0.6 + poleH, 0.35);
+    group.add(face);
+
+    const back = new THREE.Mesh(
+      new THREE.PlaneGeometry(panelW, panelH),
+      new THREE.MeshStandardMaterial({ color: 0x263238, roughness: 0.8 }),
+    );
+    back.position.set(0, 0.6 + poleH, -0.35);
+    back.rotation.y = Math.PI;
+    group.add(back);
+
+    const lamp = new THREE.Mesh(
+      new THREE.SphereGeometry(0.3, 12, 8),
+      new THREE.MeshStandardMaterial({ color: 0xfff2c0, emissive: 0xffd54f, emissiveIntensity: 0.9 }),
+    );
+    lamp.position.set(0, 0.6 + poleH + panelH / 2 + 0.6, 0);
+    group.add(lamp);
+
+    // face the billboard toward the town (origin)
+    group.rotation.y = Math.atan2(-x, -z);
+    group.position.set(x, 0, z);
+    this.scene.add(group);
   }
 
   makeRegister(x: number, y: number, z: number) {

@@ -58,7 +58,11 @@ function planeY(w: number, d: number, m: THREE.Material, x: number, y: number, z
 const FACADE = [0xe8ddd0, 0xd9cfc2, 0xc8bdb0, 0xb8c4c8, 0xd4c8b8, 0xc0c8c4, 0xe0d4c4, 0xb0a898];
 const ACCENT = [0x8b4513, 0x5d4037, 0x37474f, 0x6d4c41, 0x455a64, 0x795548];
 const ROOF = [0x3d4450, 0x4a3728, 0x5c4033, 0x2c3540, 0x6b3a2a];
-const CAR = [0xc0392b, 0x2980b9, 0xf39c12, 0x27ae60, 0x8e44ad, 0x1abc9c, 0x34495e, 0xecf0f1, 0xe67e22, 0x2c3e50];
+const CAR = [
+  0xc0392b, 0x2980b9, 0xf39c12, 0x27ae60, 0x8e44ad, 0x1abc9c, 0x34495e, 0xecf0f1,
+  0xe67e22, 0x2c3e50, 0xbdc3c7, 0x7f8c8d, 0x0d47a1, 0x6d4c41, 0xaa00ff, 0x00897b,
+  0xc62828, 0x1565c0, 0x37474f, 0x5d4037,
+];
 
 const S = 5; // city scale multiplier
 
@@ -166,27 +170,37 @@ export function buildCity(scene: THREE.Scene, parent: THREE.Group): CityAnim {
   return anim;
 }
 
+// road network as axis-aligned bands (used both to draw roads and to keep
+// custom "ada" plots from covering the asphalt)
+const NS_ROADS = [
+  { x: -14, w: 7.2, z0: -55 * S, z1: 70 * S },
+  { x: -28 * S, w: 5.6, z0: -40 * S, z1: 55 * S },
+  { x: 28 * S, w: 5.6, z0: -40 * S, z1: 55 * S },
+  { x: -56 * S, w: 5.2, z0: -50 * S, z1: 60 * S },
+  { x: 56 * S, w: 5.2, z0: -50 * S, z1: 60 * S },
+];
+const EW_ROADS = [
+  { z: 14, w: 6.4, x0: -50 * S, x1: 50 * S },
+  { z: 32 * S, w: 5.6, x0: -45 * S, x1: 45 * S },
+  { z: -18 * S, w: 5.6, x0: -40 * S, x1: 40 * S },
+  { z: 48 * S, w: 5.2, x0: -35 * S, x1: 35 * S },
+  { z: 80 * S, w: 5.2, x0: -40 * S, x1: 40 * S },
+  { z: -40 * S, w: 5.2, x0: -40 * S, x1: 40 * S },
+];
+
+export const ROAD_BANDS: { axis: "x" | "z"; min: number; max: number }[] = [
+  ...NS_ROADS.map((r) => ({ axis: "x" as const, min: r.x - r.w / 2, max: r.x + r.w / 2 })),
+  ...EW_ROADS.map((r) => ({ axis: "z" as const, min: r.z - r.w / 2, max: r.z + r.w / 2 })),
+];
+
 function buildRoadGrid(g: THREE.Group) {
   const asphalt = mat(0x3a3f46, 0.95);
   const line = mat(0xe8d090, 0.7, 0.05);
   line.emissive = new THREE.Color(0x332200);
   line.emissiveIntensity = 0.12;
 
-  const ns: { x: number; w: number; z0: number; z1: number }[] = [
-    { x: -14, w: 7.2, z0: -55 * S, z1: 70 * S },
-    { x: -28 * S, w: 5.6, z0: -40 * S, z1: 55 * S },
-    { x: 28 * S, w: 5.6, z0: -40 * S, z1: 55 * S },
-    { x: -56 * S, w: 5.2, z0: -50 * S, z1: 60 * S },
-    { x: 56 * S, w: 5.2, z0: -50 * S, z1: 60 * S },
-  ];
-  const ew: { z: number; w: number; x0: number; x1: number }[] = [
-    { z: 14, w: 6.4, x0: -50 * S, x1: 50 * S },
-    { z: 32 * S, w: 5.6, x0: -45 * S, x1: 45 * S },
-    { z: -18 * S, w: 5.6, x0: -40 * S, x1: 40 * S },
-    { z: 48 * S, w: 5.2, x0: -35 * S, x1: 35 * S },
-    { z: 80 * S, w: 5.2, x0: -40 * S, x1: 40 * S },
-    { z: -40 * S, w: 5.2, x0: -40 * S, x1: 40 * S },
-  ];
+  const ns = NS_ROADS;
+  const ew = EW_ROADS;
 
   for (const r of ns) {
     const len = r.z1 - r.z0;
@@ -349,14 +363,18 @@ function makeBuilding(lot: { x: number; z: number; w: number; d: number; face: n
   // base / plinth
   g.add(box(bw + 0.2, 0.45, bd + 0.2, mat(accent, 0.9), 0, 0.22, 0));
 
-  // main body
-  const body = box(bw, h - 0.45, bd, mat(facade, 0.88), 0, 0.45 + (h - 0.45) / 2, 0);
+  // main body (pushed back in depth so attached windows/frames never fight it)
+  const bodyMat = mat(facade, 0.88);
+  bodyMat.polygonOffset = true;
+  bodyMat.polygonOffsetFactor = 1;
+  bodyMat.polygonOffsetUnits = 1;
+  const body = box(bw, h - 0.45, bd, bodyMat, 0, 0.45 + (h - 0.45) / 2, 0);
   g.add(body);
 
-  // side walls slightly darker
+  // side walls slightly darker (nudged just outside the body to avoid z-fighting)
   const sideM = mat(new THREE.Color(facade).multiplyScalar(0.88).getHex(), 0.9);
-  g.add(box(0.12, h - 0.5, bd - 0.2, sideM, -bw / 2 + 0.05, h / 2, 0, true, false));
-  g.add(box(0.12, h - 0.5, bd - 0.2, sideM, bw / 2 - 0.05, h / 2, 0, true, false));
+  g.add(box(0.12, h - 0.5, bd - 0.2, sideM, -bw / 2 - 0.02, h / 2, 0, true, false));
+  g.add(box(0.12, h - 0.5, bd - 0.2, sideM, bw / 2 + 0.02, h / 2, 0, true, false));
 
   // roof
   g.add(box(bw + 0.35, 0.28, bd + 0.35, mat(roofC, 0.75, 0.15), 0, h + 0.1, 0));
@@ -390,7 +408,6 @@ function makeBuilding(lot: { x: number; z: number; w: number; d: number; face: n
   // awning
   const awnC = seed % 2 === 0 ? 0xd64545 : 0x1e88e5;
   g.add(box(bw * 0.9, 0.08, 1.3, mat(awnC, 0.55), 0, 2.85, bd / 2 + 0.75));
-  g.add(box(bw * 0.9, 0.08, 1.3, mat(0xfaf6ec, 0.55), 0, 2.85, bd / 2 + 0.75).translateX(0));
   for (let i = 0; i < 5; i++) {
     const stripeM = mat(i % 2 === 0 ? awnC : 0xfaf6ec, 0.55);
     g.add(box(bw * 0.18, 0.09, 1.35, stripeM, -bw * 0.36 + i * bw * 0.18, 2.86, bd / 2 + 0.78));
@@ -455,9 +472,12 @@ function makeBuilding(lot: { x: number; z: number; w: number; d: number; face: n
       emissive: 0x221800,
       emissiveIntensity: 0.2,
       side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     }),
   );
-  sign.position.set(bw * 0.15, 3.15, bd / 2 + 0.16);
+  sign.position.set(bw * 0.15, 3.15, bd / 2 + 0.24);
   g.add(sign);
 
   return g;
@@ -658,7 +678,19 @@ function buildTrees(g: THREE.Group, rand: () => number) {
 
 export function makeCar(color: number, kind = 0): THREE.Group {
   const g = new THREE.Group();
-  const bodyM = mat(color, 0.35, 0.45);
+  let col = color;
+  let L = 2.3, W = 1.12, hBody = 0.5;
+  let cabLen = 1.15, cabH = 0.52, cabY = 0.95, bed = false, van = false, taxi = false, police = false;
+  if (kind === 1) { L = 2.7; W = 1.16; hBody = 0.58; cabLen = 1.95; cabH = 0.95; cabY = 1.25; }
+  else if (kind === 2) { L = 2.55; W = 1.22; hBody = 0.6; cabLen = 1.4; cabH = 0.6; cabY = 1.15; }
+  else if (kind === 3) { L = 2.8; W = 1.16; hBody = 0.55; cabLen = 1.0; cabH = 0.6; cabY = 1.05; bed = true; }
+  else if (kind === 4) { L = 2.95; W = 1.32; hBody = 0.72; cabLen = 1.75; cabH = 0.95; cabY = 1.4; }
+  else if (kind === 5) { L = 3.4; W = 1.3; hBody = 0.72; cabLen = 2.7; cabH = 1.0; cabY = 1.32; van = true; }
+  else if (kind === 6) { L = 2.5; W = 1.28; hBody = 0.4; cabLen = 1.5; cabH = 0.5; cabY = 0.85; }
+  else if (kind === 7) { L = 2.5; W = 1.2; hBody = 0.5; cabLen = 1.4; cabH = 0.55; cabY = 1.0; taxi = true; col = 0xf1c40f; }
+  else if (kind === 8) { L = 2.7; W = 1.2; hBody = 0.55; cabLen = 1.6; cabH = 0.6; cabY = 1.1; police = true; col = 0xf2f2f2; }
+
+  const bodyM = mat(col, 0.35, 0.45);
   const dark = mat(0x1a1a1a, 0.6, 0.3);
   const chrome = mat(0xc0c0c0, 0.3, 0.85);
   const glassM = new THREE.MeshStandardMaterial({
@@ -669,13 +701,6 @@ export function makeCar(color: number, kind = 0): THREE.Group {
     roughness: 0.08,
   });
   const wheelM = mat(0x111111, 0.9);
-
-  // body-style dimensions
-  let L = 2.3, W = 1.12, hBody = 0.5;
-  let cabLen = 1.15, cabH = 0.52, cabY = 0.95, bed = false;
-  if (kind === 1) { L = 2.7; W = 1.16; hBody = 0.58; cabLen = 1.95; cabH = 0.95; cabY = 1.25; }
-  else if (kind === 2) { L = 2.55; W = 1.22; hBody = 0.6; cabLen = 1.4; cabH = 0.6; cabY = 1.15; }
-  else if (kind === 3) { L = 2.8; W = 1.16; hBody = 0.55; cabLen = 1.0; cabH = 0.6; cabY = 1.05; bed = true; }
 
   // lower body + shoulder
   g.add(box(L, hBody, W, bodyM, 0, 0.42, 0));
@@ -689,6 +714,12 @@ export function makeCar(color: number, kind = 0): THREE.Group {
     g.add(box(L * 0.52, 0.42, 0.1, bodyM, L * 0.22, 0.8, W * 0.47));
     g.add(box(L * 0.52, 0.42, 0.1, bodyM, L * 0.22, 0.8, -W * 0.47));
     g.add(box(0.1, 0.5, W * 0.94, bodyM, -L * 0.02, 0.8, 0));
+  } else if (van) {
+    // continuous long greenhouse with big side windows
+    g.add(box(L * 0.94, cabH, W * 0.92, bodyM, 0, cabY, 0));
+    g.add(box(L * 0.88, cabH * 0.78, W * 0.82, glassM, 0, cabY + 0.03, 0, false, false));
+    g.add(box(L * 0.96, 0.1, W * 0.9, bodyM, 0, cabY + cabH / 2 + 0.05, 0));
+    g.add(box(0.1, cabH * 0.7, W * 0.8, glassM, L * 0.44, cabY, 0, false, false));
   } else {
     // cabin / greenhouse with glass
     g.add(box(cabLen, cabH, W * 0.92, bodyM, 0, cabY, 0));
@@ -697,6 +728,27 @@ export function makeCar(color: number, kind = 0): THREE.Group {
     // slanted windshield / rear glass
     g.add(box(0.12, cabH * 0.7, W * 0.8, glassM, cabLen / 2, cabY, 0, false, false));
     g.add(box(0.12, cabH * 0.7, W * 0.8, glassM, -cabLen / 2, cabY, 0, false, false));
+  }
+
+  if (taxi) {
+    g.add(box(0.34, 0.14, 0.5, dark, 0, cabY + cabH + 0.12, 0, false, false));
+    const sig = mat(0xffe082, 0.2);
+    sig.emissive = new THREE.Color(0xffd54f);
+    sig.emissiveIntensity = 0.6;
+    g.add(box(0.3, 0.08, 0.42, sig, 0, cabY + cabH + 0.22, 0, false, false));
+  }
+  if (police) {
+    g.add(box(0.5, 0.14, 0.26, dark, 0, cabY + cabH + 0.1, 0, false, false));
+    const rl = mat(0xff1744, 0.4);
+    rl.emissive = new THREE.Color(0xff1744);
+    rl.emissiveIntensity = 0.8;
+    const bl = mat(0x2979ff, 0.4);
+    bl.emissive = new THREE.Color(0x2979ff);
+    bl.emissiveIntensity = 0.8;
+    g.add(box(0.24, 0.1, 0.26, rl, -0.13, cabY + cabH + 0.2, 0, false, false));
+    g.add(box(0.24, 0.1, 0.26, bl, 0.13, cabY + cabH + 0.2, 0, false, false));
+    g.add(box(L * 0.22, hBody * 0.9, 0.04, dark, 0.4, 0.45, W / 2 + 0.01, false, false));
+    g.add(box(L * 0.22, hBody * 0.9, 0.04, dark, 0.4, 0.45, -W / 2 - 0.01, false, false));
   }
 
   // hood / trunk caps
@@ -732,6 +784,21 @@ export function makeCar(color: number, kind = 0): THREE.Group {
     const rim = cyl(0.15, 0.15, 0.22, chrome, sx, 0.29, sz, 10);
     rim.rotation.x = Math.PI / 2;
     g.add(rim);
+  }
+
+  // headlight beams (subtle volumetric glow)
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: 0xfff2c0,
+    transparent: true,
+    opacity: 0.09,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  for (const sz of [0.34, -0.34]) {
+    const beam = new THREE.Mesh(new THREE.ConeGeometry(0.5, 3.0, 14, 1, true), beamMat);
+    beam.rotation.z = Math.PI / 2;
+    beam.position.set(L / 2 + 1.5, 0.5, sz);
+    g.add(beam);
   }
 
   // under shadow
@@ -787,6 +854,22 @@ function makeBus(): THREE.Group {
       g.add(wh);
     }
   }
+
+  // headlight beams (subtle volumetric glow)
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: 0xfff2c0,
+    transparent: true,
+    opacity: 0.09,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  for (const sz of [0.7, -0.7]) {
+    const beam = new THREE.Mesh(new THREE.ConeGeometry(0.8, 4.5, 14, 1, true), beamMat);
+    beam.rotation.z = Math.PI / 2;
+    beam.position.set(4.7, 0.8, sz);
+    g.add(beam);
+  }
+
   return g;
 }
 
@@ -896,7 +979,7 @@ function placeParkedCars(g: THREE.Group, rand: () => number) {
       side * (28 + (i % 3) * 14) * S * 0.35,
       (-20 + Math.floor(i / 2) * 14) * S * 0.4,
       side > 0 ? -Math.PI / 2 : Math.PI / 2,
-      i % 3,
+      Math.floor(rand() * 9),
     ]);
   }
   for (const [x, z, ry, kind] of spots) {
@@ -909,7 +992,7 @@ function placeParkedCars(g: THREE.Group, rand: () => number) {
 
 function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
   for (let i = 0; i < 12; i++) {
-    const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 4));
+    const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 9));
     const lane = i % 2 === 0 ? -1.6 : 1.6;
     const z = -30 * S + i * 18 * S * 0.45 + rand() * 4;
     car.position.set(-14 + lane, 0, z);
@@ -925,7 +1008,7 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
     });
   }
   for (let i = 0; i < 10; i++) {
-    const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 4));
+    const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 9));
     const lane = i % 2 === 0 ? 16.3 : 11.5;
     const x = -35 * S + i * 18 * S * 0.4 + rand() * 3;
     car.position.set(x, 0, lane);
@@ -941,7 +1024,7 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
     });
   }
   for (let i = 0; i < 8; i++) {
-    const car = makeCar(CAR[Math.floor(rand() * CAR.length)], 0);
+    const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 9));
     const z = -20 * S + i * 16 * S * 0.5;
     const roadX = (i % 2 === 0 ? -28 : 28) * S;
     car.position.set(roadX + (i % 2) * 1.4, 0, z);
@@ -966,7 +1049,7 @@ function placeParkers(g: THREE.Group, anim: CityAnim, rand: () => number) {
     { axis: "x", dir: -1, min: -50 * S, max: 50 * S, speed: 7.5, laneA: 11.5, curbA: 9.2, along: 35 * S, parkTrigger: -22, hold: 5 + rand() * 4 },
   ];
   for (const d of defs) {
-    const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 4));
+    const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 9));
     const lat = d.laneA;
     if (d.axis === "z") car.position.set(lat, 0, d.along);
     else car.position.set(d.along, 0, lat);
