@@ -332,6 +332,44 @@ function addTurkishFlag(g: THREE.Group, bw: number, h: number) {
   g.add(flag);
 }
 
+// full-facade Turkish flag with crescent on TOP and star on the BOTTOM
+function makeTurkishFlagVertTexture(): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = 200;
+  c.height = 300;
+  const x = c.getContext("2d")!;
+  x.fillStyle = "#E30A17";
+  x.fillRect(0, 0, 200, 300);
+  // crescent near the top
+  x.fillStyle = "#ffffff";
+  x.beginPath();
+  x.arc(100, 75, 44, 0, Math.PI * 2);
+  x.fill();
+  x.fillStyle = "#E30A17";
+  x.beginPath();
+  x.arc(124, 75, 37, 0, Math.PI * 2);
+  x.fill();
+  // star below the crescent
+  drawStar(x, 100, 195, 5, 36, 15);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function addTurkishFlagFull(g: THREE.Group, bw: number, bd: number, h: number) {
+  const flag = new THREE.Mesh(
+    new THREE.PlaneGeometry(bw * 0.96, h * 0.96),
+    new THREE.MeshStandardMaterial({
+      map: makeTurkishFlagVertTexture(),
+      side: THREE.DoubleSide,
+      roughness: 0.85,
+    }),
+  );
+  flag.position.set(0, h / 2, bd / 2 + 0.06);
+  flag.castShadow = false;
+  g.add(flag);
+}
+
 function buildBlocks(g: THREE.Group, rand: () => number) {
   type Lot = { x: number; z: number; w: number; d: number; face: number };
   const lots: Lot[] = [];
@@ -557,7 +595,10 @@ function makeBuilding(lot: { x: number; z: number; w: number; d: number; face: n
   sign.position.set(bw * 0.15, 3.15, bd / 2 + 0.24);
   g.add(sign);
 
-  if (flag) addTurkishFlag(g, bw, h);
+  if (flag) {
+    addTurkishFlag(g, bw, h);
+    addTurkishFlagFull(g, bw, bd, h);
+  }
 
   return g;
 }
