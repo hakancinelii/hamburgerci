@@ -110,6 +110,7 @@ export interface CityAnim {
   bus: BusInfo | null;
   busPeds: BusPed[];
   sig: { ns: Signal; ew: Signal; phase: number; timer: number; heads: SigHead[] };
+  colliders: { minX: number; maxX: number; minZ: number; maxZ: number }[];
 }
 
 interface Parker {
@@ -158,12 +159,12 @@ interface BusPed {
 
 export function buildCity(scene: THREE.Scene, parent: THREE.Group): CityAnim {
   const rand = rng(42);
-  const anim: CityAnim = { cars: [], parkers: [], parkingSpots: [], people: [], bus: null, busPeds: [], sig: { ns: "green", ew: "red", phase: 0, timer: 7, heads: [] } };
+  const anim: CityAnim = { cars: [], parkers: [], parkingSpots: [], people: [], bus: null, busPeds: [], sig: { ns: "green", ew: "red", phase: 0, timer: 7, heads: [] }, colliders: [] };
   void scene;
 
   buildRoadGrid(parent);
   buildSidewalks(parent);
-  buildBlocks(parent, rand);
+  buildBlocks(parent, rand, anim);
   buildPark(parent, rand);
   buildStreetFurniture(parent, rand);
   buildTrees(parent, rand);
@@ -517,7 +518,7 @@ function gapCenter(a: number, b: number): number {
   return (a + b) / 2;
 }
 
-function buildBlocks(g: THREE.Group, rand: () => number) {
+function buildBlocks(g: THREE.Group, rand: () => number, anim: CityAnim) {
   type Lot = { x: number; z: number; w: number; d: number; face: number };
   const lots: Lot[] = [];
 
@@ -611,6 +612,12 @@ function buildBlocks(g: THREE.Group, rand: () => number) {
   for (let i = 0; i < lots.length; i++) {
     if (hitsRoad(lots[i]) || inA11P2(lots[i])) continue;
     g.add(makeBuilding(lots[i], i, rand, i === flagIdx));
+    anim.colliders.push({
+      minX: lots[i].x - lots[i].w / 2 - 0.4,
+      maxX: lots[i].x + lots[i].w / 2 + 0.4,
+      minZ: lots[i].z - lots[i].d / 2 - 0.4,
+      maxZ: lots[i].z + lots[i].d / 2 + 0.4,
+    });
   }
 
   addPlotFence(g, A11P2);

@@ -195,9 +195,10 @@ export class ShopScene {
   private keys = new Set<string>();
   driveMode = false;
   playerCar: THREE.Group | null = null;
-  private playerSpeed = 0;
   private playerHeading = 0;
   private playerSteer = 0;
+  private vx = 0;
+  private vz = 0;
   private driveHud: HTMLElement | null = null;
   private driveBtn: HTMLButtonElement | null = null;
   hover = new THREE.Vector2();
@@ -275,12 +276,13 @@ export class ShopScene {
     this.bindCameraControls();
     window.addEventListener("keydown", (e) => {
       if (e.target instanceof HTMLInputElement) return;
+      if (e.key === " " || e.code === "Space") e.preventDefault();
       const k = e.key.toLowerCase();
       this.keys.add(k);
       if (k === "g") this.toggleCoords();
       if (k === "p") this.toggleParcels();
-      if (k === "c" && !e.repeat) this.toggleDrive();
       if (k === "m" && !e.repeat) this.toggleMusic();
+      if (k === "c" && !e.repeat) this.toggleDrive();
       if (k === "escape") this.exitDrive();
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.key.toLowerCase()));
@@ -543,7 +545,7 @@ export class ShopScene {
       "position:fixed;right:10px;bottom:10px;z-index:200;padding:9px 12px;cursor:pointer;" +
       "font:14px ui-monospace,monospace;border-radius:8px;border:1px solid #5d4037;" +
       "background:#fff3e0;color:#3d2b1f;";
-    btn.addEventListener("click", () => this.toggleDrive());
+    btn.addEventListener("click", () => { this.toggleDrive(); btn.blur(); });
     container.appendChild(btn);
     this.driveBtn = btn;
 
@@ -563,7 +565,8 @@ export class ShopScene {
     if (this.driveBtn) this.driveBtn.textContent = this.driveMode ? "Bırak (C)" : "Sür (C)";
     if (this.driveMode && this.playerCar) {
       this.camTarget.set(this.playerCar.position.x, 1.2, this.playerCar.position.z);
-      this.playerSpeed = 0;
+      this.vx = 0;
+      this.vz = 0;
     }
   }
 
@@ -576,42 +579,100 @@ export class ShopScene {
 
   private updateDrive(dt: number) {
     const car = this.playerCar!;
-    const accel = 16;
-    const maxF = 26;
-    const maxR = 9;
-    const turn = 1.6;
-    const damp = 0.94;
+    const accel = 20;
+    const maxSpeed = 30;
+    const turnRate = 1.9;
+    const handbrake = this.keys.has(" ") || this.keys.has("spacebar");
 
-    let input = 0;
-    if (this.keys.has("w") || this.keys.has("arrowup")) input += 1;
-    if (this.keys.has("s") || this.keys.has("arrowdown")) input -= 1;
-    if (input > 0) this.playerSpeed += accel * dt;
-    else if (input < 0) this.playerSpeed -= accel * dt;
-    else this.playerSpeed *= Math.pow(damp, dt * 60);
-    this.playerSpeed = THREE.MathUtils.clamp(this.playerSpeed, -maxR, maxF);
+    let throttle = 0;
+    if (this.keys.has("w") || this.keys.has("arrowup")) throttle += 1;
+    if (this.keys.has("s") || this.keys.has("arrowdown")) throttle -= 1;
 
     let targetSteer = 0;
     if (this.keys.has("a") || this.keys.has("arrowleft")) targetSteer += 1;
     if (this.keys.has("d") || this.keys.has("arrowright")) targetSteer -= 1;
-    this.playerSteer += (targetSteer - this.playerSteer) * Math.min(1, dt * 5);
-    if (Math.abs(this.playerSpeed) > 0.25) {
-      const grip = Math.min(1, Math.abs(this.playerSpeed) / 6);
-      this.playerHeading += this.playerSteer * turn * dt * Math.sign(this.playerSpeed) * grip;
+    this.playerSteer += (targetSteer - this.playerSteer) * Math.min(1, dt * 6);
+
+    const speed = Math.hypot(this.vx, this.vz);
+    const fwdNow = this.vx * Math.cos(this.playerHeading) + this.vz * -Math.sin(this.playerHeading);
+    const movingFwd = fwdNow >= 0;
+
+    if (speed > 0.3) {
+      const dir = movingFwd ? 1 : -1;
+      const gripScale = Math.min(1, speed / 6);
+      this.playerHeading += this.playerSteer * turnRate * dt * dir * gripScale;
     }
 
-    const fx = Math.cos(this.playerHeading);
-    const fz = -Math.sin(this.playerHeading);
-    car.position.x = THREE.MathUtils.clamp(car.position.x + fx * this.playerSpeed * dt, -290, 290);
-    car.position.z = THREE.MathUtils.clamp(car.position.z + fz * this.playerSpeed * dt, -290, 290);
+    const nfx = Math.cos(this.playerHeading);
+    const nfz = -Math.sin(this.playerHeading);
+
+    if (throttle > 0) {
+      this.vx += nfx * accel * dt;
+      this.vz += nfz * accel * dt;
+    } else if (throttle < 0) {
+      if (fwdNow > 0.5) {
+        this.vx -= nfx * accel * 1.3 * dt;
+        this.vz -= nfz * accel * 1.3 * dt;
+      } else {
+        this.vx -= nfx * accel * 0.6 * dt;
+        this.vz -= nfz * accel * 0.6 * dt;
+      }
+    }
+
+    // grip: kill lateral velocity; handbrake keeps lateral (slide/drift)
+    const fwdComp = this.vx * nfx + this.vz * nfz;
+    const latx = this.vx - nfx * fwdComp;
+    const latz = this.vz - nfz * fwdComp;
+    const latKeep = handbrake ? 0.97 : 0.8;
+    const latDamp = Math.pow(latKeep, dt * 60);
+    this.vx = nfx * fwdComp + latx * latDamp;
+    this.vz = nfz * fwdComp + latz * latDamp;
+
+    const drag = Math.pow(handbrake ? 0.995 : 0.985, dt * 60);
+    this.vx *= drag;
+    this.vz *= drag;
+
+    const sp = Math.hypot(this.vx, this.vz);
+    if (sp > maxSpeed) {
+      this.vx *= maxSpeed / sp;
+      this.vz *= maxSpeed / sp;
+    }
+
+    // integrate with axis-separated collision so the car slides along walls
+    const r = 1.7;
+    const nx = car.position.x + this.vx * dt;
+    if (!this.hitsCollider(nx, car.position.z, r)) car.position.x = nx;
+    else {
+      this.vx *= -0.2;
+      this.vz *= 0.4;
+    }
+    const nz = car.position.z + this.vz * dt;
+    if (!this.hitsCollider(car.position.x, nz, r)) car.position.z = nz;
+    else {
+      this.vz *= -0.2;
+      this.vx *= 0.4;
+    }
+
+    car.position.x = THREE.MathUtils.clamp(car.position.x, -290, 290);
+    car.position.z = THREE.MathUtils.clamp(car.position.z, -290, 290);
     car.rotation.y = this.playerHeading;
     car.position.y = Math.abs(Math.sin(this.animT * 8 + car.position.x)) * 0.015;
 
     const dist = 9;
     const height = 5;
     const look = 7;
-    const desired = new THREE.Vector3(car.position.x - fx * dist, height, car.position.z - fz * dist);
+    const desired = new THREE.Vector3(car.position.x - nfx * dist, height, car.position.z - nfz * dist);
     this.camera.position.lerp(desired, 1 - Math.pow(0.0006, dt));
-    this.camera.lookAt(car.position.x + fx * look, 1.4, car.position.z + fz * look);
+    this.camera.lookAt(car.position.x + nfx * look, 1.4, car.position.z + nfz * look);
+  }
+
+  private hitsCollider(x: number, z: number, r: number): boolean {
+    const cols = this.cityAnim?.colliders;
+    if (!cols) return false;
+    for (const b of cols) {
+      if (x > b.minX - r && x < b.maxX + r && z > b.minZ - r && z < b.maxZ + r) return true;
+    }
+    return false;
   }
 
   private setupAudio(container: HTMLElement) {
