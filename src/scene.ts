@@ -638,16 +638,16 @@ export class ShopScene {
       this.vz *= maxSpeed / sp;
     }
 
-    // integrate with axis-separated collision so the car slides along walls
+    // integrate with axis-separated collision so the car slides along walls / other cars
     const r = 1.7;
     const nx = car.position.x + this.vx * dt;
-    if (!this.hitsCollider(nx, car.position.z, r)) car.position.x = nx;
+    if (!this.hitsCollider(nx, car.position.z, r) && !this.hitsVehicle(nx, car.position.z, r)) car.position.x = nx;
     else {
       this.vx *= -0.2;
       this.vz *= 0.4;
     }
     const nz = car.position.z + this.vz * dt;
-    if (!this.hitsCollider(car.position.x, nz, r)) car.position.z = nz;
+    if (!this.hitsCollider(car.position.x, nz, r) && !this.hitsVehicle(car.position.x, nz, r)) car.position.z = nz;
     else {
       this.vz *= -0.2;
       this.vx *= 0.4;
@@ -673,6 +673,36 @@ export class ShopScene {
       if (x > b.minX - r && x < b.maxX + r && z > b.minZ - r && z < b.maxZ + r) return true;
     }
     return false;
+  }
+
+  private hitsVehicle(x: number, z: number, r: number): boolean {
+    const vs = this.cityAnim?.vehicles;
+    if (!vs) return false;
+    const rr = (r + 1.9) * (r + 1.9);
+    for (const v of vs) {
+      if (v === this.playerCar) continue;
+      const dx = x - v.position.x;
+      const dz = z - v.position.z;
+      if (dx * dx + dz * dz < rr) return true;
+    }
+    return false;
+  }
+
+  private checkPedestrianHits() {
+    const car = this.playerCar;
+    const people = this.cityAnim?.people;
+    if (!car || !people) return;
+    const px = car.position.x;
+    const pz = car.position.z;
+    for (const p of people) {
+      if (p.fallen) continue;
+      const dx = p.root.position.x - px;
+      const dz = p.root.position.z - pz;
+      if (dx * dx + dz * dz < 3.0 * 3.0) {
+        p.fallen = true;
+        p.fallDir = (Math.random() - 0.5) * 0.7;
+      }
+    }
   }
 
   private setupAudio(container: HTMLElement) {
@@ -2573,6 +2603,7 @@ this.steamParticles = new THREE.Points(geo, mat);
   update(state: GameState, dt: number) {
     this.animT += dt;
     if (this.cityAnim) updateCity(this.cityAnim, dt, this.animT);
+    this.checkPedestrianHits();
     this.syncCustomers(state);
     this.syncBurger(state);
 

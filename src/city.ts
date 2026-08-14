@@ -106,11 +106,14 @@ export interface CityAnim {
     phase: number;
     gait: number;
     radius: number;
+    fallen?: boolean;
+    fallDir?: number;
   }[];
   bus: BusInfo | null;
   busPeds: BusPed[];
   sig: { ns: Signal; ew: Signal; phase: number; timer: number; heads: SigHead[] };
   colliders: { minX: number; maxX: number; minZ: number; maxZ: number }[];
+  vehicles: THREE.Group[];
 }
 
 interface Parker {
@@ -159,7 +162,7 @@ interface BusPed {
 
 export function buildCity(scene: THREE.Scene, parent: THREE.Group): CityAnim {
   const rand = rng(42);
-  const anim: CityAnim = { cars: [], parkers: [], parkingSpots: [], people: [], bus: null, busPeds: [], sig: { ns: "green", ew: "red", phase: 0, timer: 7, heads: [] }, colliders: [] };
+  const anim: CityAnim = { cars: [], parkers: [], parkingSpots: [], people: [], bus: null, busPeds: [], sig: { ns: "green", ew: "red", phase: 0, timer: 7, heads: [] }, colliders: [], vehicles: [] };
   void scene;
 
   buildRoadGrid(parent);
@@ -168,7 +171,7 @@ export function buildCity(scene: THREE.Scene, parent: THREE.Group): CityAnim {
   buildPark(parent, rand);
   buildStreetFurniture(parent, rand);
   buildTrees(parent, rand);
-  placeParkedCars(parent, rand);
+  placeParkedCars(parent, rand, anim);
   placeTraffic(parent, anim, rand);
   placeParkers(parent, anim, rand);
   placePedestrians(parent, anim, rand);
@@ -1176,6 +1179,7 @@ function placeBus(g: THREE.Group, anim: CityAnim, rand: () => number) {
   const stopX = 10.5; // matches the bus stop sign
   bus.position.set(-120, 0, lane);
   g.add(bus);
+  anim.vehicles.push(bus);
   anim.bus = {
     root: bus,
     axis: "x",
@@ -1257,7 +1261,7 @@ function endBusStop(anim: CityAnim) {
   }
 }
 
-function placeParkedCars(g: THREE.Group, rand: () => number) {
+function placeParkedCars(g: THREE.Group, rand: () => number, anim: CityAnim) {
   const spots: [number, number, number, number][] = [
     [-20, 22.8, 0, 0],
     [-7, 22.9, 0, 2],
@@ -1285,6 +1289,7 @@ function placeParkedCars(g: THREE.Group, rand: () => number) {
     car.rotation.y = ry + (rand() - 0.5) * 0.08;
     setHeadlights(car, false);
     g.add(car);
+    anim.vehicles.push(car);
   }
 }
 
@@ -1296,6 +1301,7 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
     car.position.set(-14 + lane, 0, z);
     car.rotation.y = i % 2 === 0 ? -Math.PI / 2 : Math.PI / 2;
     g.add(car);
+    anim.vehicles.push(car);
     anim.cars.push({
       root: car,
       speed: 6 + rand() * 5,
@@ -1314,6 +1320,7 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
     car.position.set(x, 0, lane);
     car.rotation.y = i % 2 === 0 ? 0 : Math.PI;
     g.add(car);
+    anim.vehicles.push(car);
     anim.cars.push({
       root: car,
       speed: 6.5 + rand() * 4,
@@ -1332,6 +1339,7 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
     car.position.set(roadX + (i % 2) * 1.4, 0, z);
     car.rotation.y = i % 2 === 0 ? -Math.PI / 2 : Math.PI / 2;
     g.add(car);
+    anim.vehicles.push(car);
     anim.cars.push({
       root: car,
       speed: 5 + rand() * 3.5,
@@ -1359,6 +1367,7 @@ function placeParkers(g: THREE.Group, anim: CityAnim, rand: () => number) {
     else car.position.set(d.along, 0, lat);
     car.rotation.y = d.axis === "z" ? (d.dir > 0 ? -Math.PI / 2 : Math.PI / 2) : (d.dir > 0 ? 0 : Math.PI);
     g.add(car);
+    anim.vehicles.push(car);
     anim.parkers.push({ ...d, root: car, state: "drive", timer: 0 });
   }
 }
@@ -2024,6 +2033,14 @@ export function updateCity(anim: CityAnim, dt: number, t: number) {
 
   for (let i = 0; i < anim.people.length; i++) {
     const p = anim.people[i];
+
+    if (p.fallen) {
+      p.root.rotation.x += (Math.PI / 2 - p.root.rotation.x) * Math.min(1, dt * 6);
+      if (p.fallDir !== undefined) p.root.rotation.z += (p.fallDir - p.root.rotation.z) * Math.min(1, dt * 6);
+      p.root.position.y = 0;
+      continue;
+    }
+
     p.root.position.x = desired[i].x;
     p.root.position.z = desired[i].z;
 
