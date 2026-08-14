@@ -1494,6 +1494,11 @@ export function updateCity(anim: CityAnim, dt: number, t: number) {
         if (c.dir < 0 && c.root.position.x < c.min) c.root.position.x = c.max;
       }
     }
+    // always face the direction of travel so no car ever drives backwards
+    c.root.rotation.y =
+      c.axis === "z"
+        ? (c.dir > 0 ? -Math.PI / 2 : Math.PI / 2)
+        : (c.dir > 0 ? 0 : Math.PI);
     c.root.position.y = Math.abs(Math.sin(t * 8 + c.root.position.x)) * 0.015;
   }
 
