@@ -1138,6 +1138,8 @@ export class ShopScene {
       const vis = !this.prepGroup.visible;
       this.prepGroup.visible = vis;
       if (this.handle) this.handle.visible = vis;
+      const panel = document.getElementById("service-panel");
+      if (panel) panel.dataset.hidden = vis ? "" : "1";
       btn.textContent = vis ? "✕ Sipariş Tezgâhı" : "▢ Sipariş Tezgâhı";
       btn.style.color = vis ? "#ffd0c0" : "#9ccc65";
     });

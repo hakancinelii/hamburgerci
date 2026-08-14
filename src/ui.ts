@@ -76,6 +76,10 @@ export function renderHUD(s: GameState) {
 
 export function renderService(s: GameState) {
   const panel = $("service-panel");
+  if (panel.dataset.hidden === "1") {
+    panel.classList.remove("show");
+    return;
+  }
   const c = getActive(s);
 
   if (s.phase !== "play" || !c) {
