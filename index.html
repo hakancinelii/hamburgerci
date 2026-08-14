@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>Hamburgerci — Dükkanını İşlet</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="boot">
+      <div class="boot-logo">HAMBURGERCI</div>
+      <div class="boot-bar"><div class="boot-fill"></div></div>
+      <div class="boot-sub">Dükkan hazırlanıyor…</div>
+    </div>
+
+    <div id="app"></div>
+
+    <div class="hud" id="hud">
+      <div class="chip"><span class="cl">GÜN</span><span class="cv" id="hud-day">1</span></div>
+      <div class="chip"><span class="cl">SAAT</span><span class="cv" id="hud-clock">10:00</span></div>
+      <div class="chip money"><span class="cl">KASA</span><span class="cv"><span id="hud-money">0</span> ₺</span></div>
+      <div class="chip"><span class="cl">İTİBAR</span><span class="cv" id="hud-rep">3.0</span></div>
+      <div class="chip"><span class="cl">GÖREV</span><span class="cv" id="hud-quest">0/8</span></div>
+      <div class="chip stock" id="stock-chips"></div>
+      <div class="spacer"></div>
+      <button class="btn" id="btn-open" type="button">Açık</button>
+      <button class="btn warn" id="btn-order" type="button">Malzeme</button>
+      <button class="btn primary" id="btn-shop" type="button">Yükselt</button>
+      <button class="btn" id="btn-office" type="button">Ofis</button>
+    </div>
+
+    <div id="service-panel" class="panel">
+      <div class="panel-head" id="svc-drag">
+        <div>
+          <div class="dlabel">SİPARİŞ <span class="drag-hint">⠿ sürükle</span></div>
+          <div id="svc-title" class="svc-title">—</div>
+        </div>
+        <div class="patience-wrap">
+          <div class="patience-bar"><div id="svc-patience"></div></div>
+          <span id="svc-mood">😊</span>
+        </div>
+      </div>
+      <div id="svc-recipe" class="recipe-row"></div>
+      <div class="build-label">SENİN BURGERİN</div>
+      <div id="svc-build" class="recipe-row empty">Malzeme seç</div>
+      <div class="ing-grid" id="ing-grid"></div>
+      <div class="row">
+        <button class="btn danger" id="btn-trash" type="button">Çöpe At</button>
+        <button class="btn good" id="btn-serve" type="button" disabled>SERVİS ET</button>
+        <button class="btn" id="btn-dismiss" type="button">Gönder</button>
+      </div>
+    </div>
+
+    <div id="queue" class="queue"></div>
+
+    <div id="toasts"></div>
+
+    <div class="backdrop" id="modal-order">
+      <div class="modal">
+        <div class="mhead"><h3>Malzeme Siparişi</h3><button class="mclose" data-close="modal-order" type="button">✕</button></div>
+        <div class="mbody" id="order-body"></div>
+      </div>
+    </div>
+
+    <div class="backdrop" id="modal-shop">
+      <div class="modal">
+        <div class="mhead"><h3>Yükseltmeler</h3><button class="mclose" data-close="modal-shop" type="button">✕</button></div>
+        <div class="mbody" id="shop-body"></div>
+      </div>
+    </div>
+
+    <div class="backdrop" id="modal-office">
+      <div class="modal">
+        <div class="mhead"><h3>Ofis</h3><button class="mclose" data-close="modal-office" type="button">✕</button></div>
+        <div class="mbody" id="office-body"></div>
+      </div>
+    </div>
+
+    <div class="backdrop" id="modal-dayend">
+      <div class="modal slim">
+        <div class="mhead"><h3 id="dayend-title">Gün Bitti</h3></div>
+        <div class="mbody center" id="dayend-body"></div>
+        <div class="mfoot">
+          <button class="btn good" id="btn-nextday" type="button">Sonraki Gün</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="backdrop show" id="modal-menu">
+      <div class="modal slim menu">
+        <div class="menu-hero">
+          <div class="menu-bun"></div>
+          <h1>HAMBURGERCI</h1>
+          <p>Dükkanını aç, siparişleri zamanında hazırla, imparatorluğunu büyüt.</p>
+        </div>
+        <div class="mfoot">
+          <button class="btn good big" id="btn-start" type="button">OYUNA BAŞLA</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
