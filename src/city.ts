@@ -1040,6 +1040,7 @@ export function makeCar(color: number, kind = 0): THREE.Group {
   hl.emissiveIntensity = 0.5;
   g.add(box(0.08, 0.14, 0.3, hl, L / 2 + 0.02, 0.5, 0.34, false, false));
   g.add(box(0.08, 0.14, 0.3, hl, L / 2 + 0.02, 0.5, -0.34, false, false));
+  g.userData.hlMat = hl;
   const tl = mat(0xc62828, 0.4);
   tl.emissive = new THREE.Color(0xff1744);
   tl.emissiveIntensity = 0.4;
@@ -1073,12 +1074,15 @@ export function makeCar(color: number, kind = 0): THREE.Group {
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
+  const beams: THREE.Object3D[] = [];
   for (const sz of [0.34, -0.34]) {
     const beam = new THREE.Mesh(new THREE.ConeGeometry(0.5, 3.0, 14, 1, true), beamMat);
     beam.rotation.z = Math.PI / 2;
     beam.position.set(L / 2 + 1.5, 0.5, sz);
     g.add(beam);
+    beams.push(beam);
   }
+  g.userData.beams = beams;
 
   // under shadow
   const sh = new THREE.Mesh(
@@ -1091,6 +1095,13 @@ export function makeCar(color: number, kind = 0): THREE.Group {
   g.add(sh);
 
   return g;
+}
+
+// turn a car's headlights (emissive lamps + beams) on/off
+export function setHeadlights(car: THREE.Object3D, on: boolean) {
+  const ud = car.userData as { hlMat?: THREE.MeshStandardMaterial; beams?: THREE.Object3D[] };
+  if (ud.hlMat) ud.hlMat.emissiveIntensity = on ? 0.5 : 0.0;
+  if (ud.beams) for (const b of ud.beams) b.visible = on;
 }
 
 function makeBus(): THREE.Group {
@@ -1265,6 +1276,7 @@ function placeParkedCars(g: THREE.Group, rand: () => number) {
     const car = makeCar(CAR[Math.floor(rand() * CAR.length)], kind);
     car.position.set(x, 0, z);
     car.rotation.y = ry + (rand() - 0.5) * 0.08;
+    setHeadlights(car, false);
     g.add(car);
   }
 }
@@ -1823,6 +1835,7 @@ export function updateCity(anim: CityAnim, dt: number, t: number) {
       if (k >= 1) {
         p.state = "parked";
         p.timer = 0;
+        setHeadlights(p.root, false);
       }
     } else if (p.state === "parked") {
       p.timer += dt;
@@ -1833,6 +1846,7 @@ export function updateCity(anim: CityAnim, dt: number, t: number) {
       if (p.timer > p.hold) {
         p.state = "leaving";
         p.timer = 0;
+        setHeadlights(p.root, true);
       }
     } else {
       p.timer += dt;
