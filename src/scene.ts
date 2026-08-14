@@ -25,6 +25,17 @@ function makeLabelSprite(text: string): THREE.Sprite {
   return sp;
 }
 
+function box(
+  w: number, h: number, d: number, m: THREE.Material,
+  x: number, y: number, z: number, cast = true, receive = true,
+): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = cast;
+  mesh.receiveShadow = receive;
+  return mesh;
+}
+
 
 interface CustMesh {
   id: number;
@@ -209,6 +220,15 @@ export class ShopScene {
   private nextNote = 0;
   private beat = 0;
   private musicBtn: HTMLButtonElement | null = null;
+  footballMode = false;
+  avatar: THREE.Group | null = null;
+  ball: THREE.Mesh | null = null;
+  private avatarHeading = 0;
+  private avGait = 0;
+  private ballVel = new THREE.Vector3();
+  private spaceWasDown = false;
+  private footballBtn: HTMLButtonElement | null = null;
+  private fieldCenter = new THREE.Vector3(0, 0, -230);
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private coordGroup: THREE.Group | null = null;
   private hudEl: HTMLElement | null = null;
@@ -283,6 +303,7 @@ export class ShopScene {
       if (k === "p") this.toggleParcels();
       if (k === "m" && !e.repeat) this.toggleMusic();
       if (k === "c" && !e.repeat) this.toggleDrive();
+      if (k === "f" && !e.repeat) this.toggleFootball();
       if (k === "escape") this.exitDrive();
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.key.toLowerCase()));
@@ -290,6 +311,7 @@ export class ShopScene {
     this.setupParcels(container);
     this.setupDrive(container);
     this.setupAudio(container);
+    this.setupFootball(container);
   }
 
   bindCameraControls() {
@@ -776,6 +798,120 @@ export class ShopScene {
     g.connect(this.musicGain);
     o.start(t);
     o.stop(t + dur + 0.05);
+  }
+
+  private setupFootball(container: HTMLElement) {
+    const av = this.makeAvatar();
+    av.position.set(this.fieldCenter.x, 0, this.fieldCenter.z);
+    this.scene.add(av);
+    this.avatar = av;
+
+    const ball = new THREE.Mesh(
+      new THREE.SphereGeometry(0.35, 18, 14),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 }),
+    );
+    ball.position.set(this.fieldCenter.x, 0.35, this.fieldCenter.z + 8);
+    ball.castShadow = true;
+    this.scene.add(ball);
+    this.ball = ball;
+
+    const btn = document.createElement("button");
+    btn.textContent = "Futbol (F)";
+    btn.style.cssText =
+      "position:fixed;right:10px;bottom:82px;z-index:200;padding:9px 12px;cursor:pointer;" +
+      "font:14px ui-monospace,monospace;border-radius:8px;border:1px solid #2e7d32;" +
+      "background:#e8f5e9;color:#1b5e20;";
+    btn.addEventListener("click", () => { this.toggleFootball(); btn.blur(); });
+    container.appendChild(btn);
+    this.footballBtn = btn;
+  }
+
+  private makeAvatar(): THREE.Group {
+    const g = new THREE.Group();
+    const skin = new THREE.MeshStandardMaterial({ color: 0xffcc99, roughness: 0.8 });
+    const shirt = new THREE.MeshStandardMaterial({ color: 0x1565c0, roughness: 0.8 });
+    const pants = new THREE.MeshStandardMaterial({ color: 0x212121, roughness: 0.8 });
+    g.add(box(0.5, 0.7, 0.3, shirt, 0, 1.1, 0, false, false));
+    g.add(box(0.32, 0.32, 0.32, skin, 0, 1.65, 0, false, false));
+    const legL = box(0.18, 0.7, 0.2, pants, -0.13, 0.35, 0, false, false);
+    const legR = box(0.18, 0.7, 0.2, pants, 0.13, 0.35, 0, false, false);
+    const armL = box(0.15, 0.6, 0.15, skin, -0.34, 1.1, 0, false, false);
+    const armR = box(0.15, 0.6, 0.15, skin, 0.34, 1.1, 0, false, false);
+    g.add(legL);
+    g.add(legR);
+    g.add(armL);
+    g.add(armR);
+    g.userData = { legL, legR, armL, armR };
+    return g;
+  }
+
+  private toggleFootball() {
+    this.footballMode = !this.footballMode;
+    if (this.footballMode && this.driveMode) this.exitDrive();
+    if (this.footballMode && this.avatar) this.camTarget.set(this.avatar.position.x, 1.2, this.avatar.position.z);
+    if (this.footballBtn)
+      this.footballBtn.textContent = this.footballMode ? "Futbolu bırak (F)" : "Futbol (F)";
+  }
+
+  private updateFootball(dt: number) {
+    const av = this.avatar!;
+    const ball = this.ball!;
+    const fx = Math.cos(this.avatarHeading);
+    const fz = -Math.sin(this.avatarHeading);
+
+    let inF = 0;
+    if (this.keys.has("w") || this.keys.has("arrowup")) inF += 1;
+    if (this.keys.has("s") || this.keys.has("arrowdown")) inF -= 1;
+    let st = 0;
+    if (this.keys.has("a") || this.keys.has("arrowleft")) st += 1;
+    if (this.keys.has("d") || this.keys.has("arrowright")) st -= 1;
+
+    this.avatarHeading += st * 2.8 * dt;
+    const speed = 6;
+    av.position.x = THREE.MathUtils.clamp(av.position.x + fx * inF * speed * dt, -56, 56);
+    av.position.z = THREE.MathUtils.clamp(av.position.z + fz * inF * speed * dt, -270, -190);
+    av.rotation.y = this.avatarHeading;
+
+    const u = av.userData as { legL: THREE.Mesh; legR: THREE.Mesh; armL: THREE.Mesh; armR: THREE.Mesh };
+    if (inF !== 0) this.avGait += dt * 10;
+    const sw = Math.sin(this.avGait) * (inF !== 0 ? 0.6 : 0);
+    u.legL.rotation.x = sw;
+    u.legR.rotation.x = -sw;
+    u.armL.rotation.x = -sw * 0.7;
+    u.armR.rotation.x = sw * 0.7;
+
+    // ball: dribble when close & moving, else free roll, Space = kick
+    const dx = ball.position.x - av.position.x;
+    const dz = ball.position.z - av.position.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 1.4 && inF !== 0) {
+      const tx = av.position.x + fx * 0.9;
+      const tz = av.position.z + fz * 0.9;
+      ball.position.x += (tx - ball.position.x) * Math.min(1, dt * 10);
+      ball.position.z += (tz - ball.position.z) * Math.min(1, dt * 10);
+      this.ballVel.set(0, 0, 0);
+    } else {
+      ball.position.x += this.ballVel.x * dt;
+      ball.position.z += this.ballVel.z * dt;
+      this.ballVel.multiplyScalar(Math.pow(0.86, dt * 60));
+      const minX = -52.5, maxX = 52.5, minZ = -264, maxZ = -196;
+      if (ball.position.x < minX) { ball.position.x = minX; this.ballVel.x *= -0.6; }
+      if (ball.position.x > maxX) { ball.position.x = maxX; this.ballVel.x *= -0.6; }
+      if (ball.position.z < minZ) { ball.position.z = minZ; this.ballVel.z *= -0.6; }
+      if (ball.position.z > maxZ) { ball.position.z = maxZ; this.ballVel.z *= -0.6; }
+    }
+    ball.position.y = 0.35 + Math.abs(Math.sin(this.animT * 4)) * 0.02;
+
+    if (this.keys.has(" ") && !this.spaceWasDown) {
+      this.ballVel.set(fx * 16, 0, fz * 16);
+      this.spaceWasDown = true;
+    }
+    if (!this.keys.has(" ")) this.spaceWasDown = false;
+
+    const distC = 6, heightC = 3.6, look = 4;
+    const desired = new THREE.Vector3(av.position.x - fx * distC, heightC, av.position.z - fz * distC);
+    this.camera.position.lerp(desired, 1 - Math.pow(0.0008, dt));
+    this.camera.lookAt(av.position.x + fx * look, 1.2, av.position.z + fz * look);
   }
 
   updateCoordHud() {
@@ -2628,7 +2764,7 @@ this.steamParticles = new THREE.Points(geo, mat);
       mx -= right.x;
       mz -= right.z;
     }
-    if (!this.driveMode && (mx !== 0 || mz !== 0)) {
+    if (!this.driveMode && !this.footballMode && (mx !== 0 || mz !== 0)) {
       const len = Math.hypot(mx, mz);
       const speed = 18 * this.zoom;
       this.camTarget.x = THREE.MathUtils.clamp(this.camTarget.x + (mx / len) * speed * dt, -280, 280);
@@ -2736,6 +2872,8 @@ this.steamParticles = new THREE.Points(geo, mat);
 
     if (this.driveMode && this.playerCar) {
       this.updateDrive(dt);
+    } else if (this.footballMode && this.avatar && this.ball) {
+      this.updateFootball(dt);
     } else {
       const t = this.animT * 0.12;
       const R = this.camDist0 * this.zoom;

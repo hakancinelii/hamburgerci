@@ -1696,7 +1696,7 @@ function makePitchTexture(): THREE.CanvasTexture {
 
 function buildFootballField(g: THREE.Group) {
   const cx = 0;
-  const cz = -210;
+  const cz = -230;
   const LW = 105;
   const WD = 68;
 
@@ -1758,6 +1758,33 @@ function buildFootballField(g: THREE.Group) {
     g.add(box(0.08, 1.6, 0.08, pole, cx + dx, 0.8, cz + dz, false, false));
     g.add(box(0.5, 0.32, 0.04, flagM, cx + dx + 0.27, 1.45, cz + dz, false, false));
   }
+
+  // tribunes on the two long sides
+  const addStand = (side: number) => {
+    const len = LW;
+    const rows = 7;
+    const stepH = 0.85;
+    const stepD = 1.1;
+    const base = cz + side * (WD / 2 + 3.5);
+    const concrete = mat(0xb0b0b0, 0.95);
+    const seat = mat(0x37474f, 0.85);
+    for (let r = 0; r < rows; r++) {
+      const z = base + side * (r * stepD);
+      const y = r * stepH;
+      g.add(box(len, stepH, stepD, concrete, cx, y + stepH / 2, z, false, false));
+      for (let sx = -len / 2 + 2; sx <= len / 2 - 2; sx += 1.5) {
+        g.add(box(0.7, 0.45, 0.7, seat, cx + sx, y + stepH + 0.22, z, false, false));
+      }
+    }
+    const roofZ = base + side * (rows * stepD);
+    const roofH = rows * stepH + 2.4;
+    g.add(box(len + 4, 0.4, 3, mat(0x546e7a, 0.85), cx, roofH, roofZ, false, false));
+    for (const sx of [-len / 2 + 3, len / 2 - 3]) {
+      g.add(box(0.4, roofH, 0.4, concrete, cx + sx, roofH / 2, roofZ, false, false));
+    }
+  };
+  addStand(1);
+  addStand(-1);
 }
 
 // snapshot of every moving vehicle (for following + intersection checks)
