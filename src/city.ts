@@ -268,6 +268,70 @@ function buildSidewalks(g: THREE.Group) {
   }
 }
 
+function makeTurkishFlagTexture(): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = 300;
+  c.height = 200;
+  const x = c.getContext("2d")!;
+  x.fillStyle = "#E30A17";
+  x.fillRect(0, 0, 300, 200);
+  // crescent (white disc carved by a red disc)
+  x.fillStyle = "#ffffff";
+  x.beginPath();
+  x.arc(115, 100, 48, 0, Math.PI * 2);
+  x.fill();
+  x.fillStyle = "#E30A17";
+  x.beginPath();
+  x.arc(138, 100, 40, 0, Math.PI * 2);
+  x.fill();
+  // star
+  drawStar(x, 178, 100, 5, 34, 14);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function drawStar(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  spikes: number,
+  outer: number,
+  inner: number,
+) {
+  let rot = -Math.PI / 2;
+  const step = Math.PI / spikes;
+  ctx.beginPath();
+  ctx.moveTo(cx + Math.cos(rot) * outer, cy + Math.sin(rot) * outer);
+  for (let i = 0; i < spikes; i++) {
+    rot += step;
+    ctx.lineTo(cx + Math.cos(rot) * inner, cy + Math.sin(rot) * inner);
+    rot += step;
+    ctx.lineTo(cx + Math.cos(rot) * outer, cy + Math.sin(rot) * outer);
+  }
+  ctx.closePath();
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+}
+
+// hang a Turkish flag banner on a building's blank facade (local -x face)
+function addTurkishFlag(g: THREE.Group, bw: number, h: number) {
+  const H = Math.min(h - 4, 3.6);
+  const W = H * 1.5;
+  const flag = new THREE.Mesh(
+    new THREE.PlaneGeometry(W, H),
+    new THREE.MeshStandardMaterial({
+      map: makeTurkishFlagTexture(),
+      side: THREE.DoubleSide,
+      roughness: 0.85,
+    }),
+  );
+  flag.position.set(-bw / 2 - 0.08, h - H / 2 - 1.2, 0);
+  flag.rotation.y = -Math.PI / 2;
+  flag.castShadow = false;
+  g.add(flag);
+}
+
 function buildBlocks(g: THREE.Group, rand: () => number) {
   type Lot = { x: number; z: number; w: number; d: number; face: number };
   const lots: Lot[] = [];
@@ -341,13 +405,26 @@ function buildBlocks(g: THREE.Group, rand: () => number) {
     return false;
   };
 
+  // find the building nearest the requested flag location (world 22,16)
+  const FLAG_AT = { x: 22, z: 16 };
+  let flagIdx = -1;
+  let flagDist = Infinity;
   for (let i = 0; i < lots.length; i++) {
     if (hitsRoad(lots[i])) continue;
-    g.add(makeBuilding(lots[i], i, rand));
+    const d = Math.hypot(lots[i].x - FLAG_AT.x, lots[i].z - FLAG_AT.z);
+    if (d < flagDist) {
+      flagDist = d;
+      flagIdx = i;
+    }
+  }
+
+  for (let i = 0; i < lots.length; i++) {
+    if (hitsRoad(lots[i])) continue;
+    g.add(makeBuilding(lots[i], i, rand, i === flagIdx));
   }
 }
 
-function makeBuilding(lot: { x: number; z: number; w: number; d: number; face: number }, seed: number, rand: () => number): THREE.Group {
+function makeBuilding(lot: { x: number; z: number; w: number; d: number; face: number }, seed: number, rand: () => number, flag = false): THREE.Group {
   const g = new THREE.Group();
   g.position.set(lot.x, 0, lot.z);
   g.rotation.y = lot.face;
@@ -479,6 +556,8 @@ function makeBuilding(lot: { x: number; z: number; w: number; d: number; face: n
   );
   sign.position.set(bw * 0.15, 3.15, bd / 2 + 0.24);
   g.add(sign);
+
+  if (flag) addTurkishFlag(g, bw, h);
 
   return g;
 }
