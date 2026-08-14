@@ -217,6 +217,10 @@ export class ShopScene {
   private ballVel = new THREE.Vector3();
   private spaceWasDown = false;
   private footballBtn: HTMLButtonElement | null = null;
+  scoreA = 0;
+  scoreB = 0;
+  private goalCd = 0;
+  private scoreHud: HTMLElement | null = null;
   private fieldCenter = new THREE.Vector3(70, 0, -125);
   private pay = { mode: 6, fee: 100, started: false, finished: false, winner: 0 };
   private payEl: HTMLElement | null = null;
@@ -797,23 +801,26 @@ export class ShopScene {
   private setupFootball(container: HTMLElement) {
     const blue = 0x1565c0;
     const red = 0xc62828;
+    const cx = this.fieldCenter.x;
+    const cz = this.fieldCenter.z;
     const av = this.makeAvatar(blue);
-    av.position.set(this.fieldCenter.x, 0, this.fieldCenter.z);
+    av.position.set(cx - 30, 0, cz);
+    av.rotation.y = Math.PI / 2;
     this.scene.add(av);
     this.avatar = av;
 
-    // static team players for ambience (formation)
+    // static team players for ambience (formation) — relative to field center
     const aPos: [number, number][] = [
-      [-42, this.fieldCenter.z],
-      [-22, this.fieldCenter.z - 18],
-      [-22, this.fieldCenter.z + 18],
-      [-2, this.fieldCenter.z],
+      [cx - 42, cz],
+      [cx - 22, cz - 18],
+      [cx - 22, cz + 18],
+      [cx - 2, cz],
     ];
     const bPos: [number, number][] = [
-      [42, this.fieldCenter.z],
-      [22, this.fieldCenter.z - 18],
-      [22, this.fieldCenter.z + 18],
-      [2, this.fieldCenter.z],
+      [cx + 42, cz],
+      [cx + 22, cz - 18],
+      [cx + 22, cz + 18],
+      [cx + 2, cz],
     ];
     for (const [x, z] of aPos) {
       const p = this.makeAvatar(blue);
@@ -846,6 +853,29 @@ export class ShopScene {
     btn.addEventListener("click", () => { this.toggleFootball(); btn.blur(); });
     container.appendChild(btn);
     this.footballBtn = btn;
+
+    // scoreboard HUD (shown only during football mode)
+    const sb = document.createElement("div");
+    sb.style.cssText =
+      "position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:200;display:none;" +
+      "padding:8px 16px;font:700 20px ui-monospace,monospace;border-radius:10px;" +
+      "border:1px solid #2e7d32;background:rgba(232,245,233,0.95);color:#1b5e20;text-align:center;";
+    container.appendChild(sb);
+    this.scoreHud = sb;
+  }
+
+  private updateScoreboard() {
+    if (!this.scoreHud) return;
+    this.scoreHud.textContent =
+      `TAKIM A  ${this.scoreA} - ${this.scoreB}  TAKIM B` +
+      (this.goalCd > 0 ? "   GOL!" : "");
+  }
+
+  private onGoal() {
+    const fc = this.fieldCenter;
+    if (this.ball) this.ball.position.set(fc.x, 0.35, fc.z);
+    this.ballVel.set(0, 0, 0);
+    this.goalCd = 1.5;
   }
 
   private makeAvatar(jersey = 0x1565c0): THREE.Group {
@@ -922,6 +952,13 @@ export class ShopScene {
     if (this.footballMode && this.avatar) this.camTarget.set(this.avatar.position.x, 1.2, this.avatar.position.z);
     if (this.footballBtn)
       this.footballBtn.textContent = this.footballMode ? "Futbolu bırak (F)" : "Futbol (F)";
+    if (this.scoreHud) this.scoreHud.style.display = this.footballMode ? "block" : "none";
+    if (this.footballMode) {
+      this.scoreA = 0;
+      this.scoreB = 0;
+      this.goalCd = 0;
+      this.updateScoreboard();
+    }
   }
 
   private setupPayment(container: HTMLElement) {
@@ -1021,8 +1058,9 @@ export class ShopScene {
 
     this.avatarHeading += st * 2.8 * dt;
     const speed = 6;
-    av.position.x = THREE.MathUtils.clamp(av.position.x + fx * inF * speed * dt, -56, 56);
-    av.position.z = THREE.MathUtils.clamp(av.position.z + fz * inF * speed * dt, -270, -190);
+    const fc = this.fieldCenter;
+    av.position.x = THREE.MathUtils.clamp(av.position.x + fx * inF * speed * dt, fc.x - 52.5, fc.x + 52.5);
+    av.position.z = THREE.MathUtils.clamp(av.position.z + fz * inF * speed * dt, fc.z - 34, fc.z + 34);
     av.rotation.y = this.avatarHeading;
 
     const u = av.userData as { legL: THREE.Mesh; legR: THREE.Mesh; armL: THREE.Mesh; armR: THREE.Mesh };
@@ -1047,13 +1085,23 @@ export class ShopScene {
       ball.position.x += this.ballVel.x * dt;
       ball.position.z += this.ballVel.z * dt;
       this.ballVel.multiplyScalar(Math.pow(0.86, dt * 60));
-      const minX = -52.5, maxX = 52.5, minZ = -264, maxZ = -196;
+      const fc = this.fieldCenter;
+      const minX = fc.x - 52.5, maxX = fc.x + 52.5, minZ = fc.z - 34, maxZ = fc.z + 34;
       if (ball.position.x < minX) { ball.position.x = minX; this.ballVel.x *= -0.6; }
       if (ball.position.x > maxX) { ball.position.x = maxX; this.ballVel.x *= -0.6; }
       if (ball.position.z < minZ) { ball.position.z = minZ; this.ballVel.z *= -0.6; }
       if (ball.position.z > maxZ) { ball.position.z = maxZ; this.ballVel.z *= -0.6; }
     }
     ball.position.y = 0.35 + Math.abs(Math.sin(this.animT * 4)) * 0.02;
+
+    // goal detection: ball crosses a goal line within the goal mouth
+    this.goalCd = Math.max(0, this.goalCd - dt);
+    const goalZ = 3.66;
+    if (this.goalCd <= 0 && Math.abs(ball.position.z - fc.z) < goalZ) {
+      if (ball.position.x < fc.x - 52.5) { this.scoreB++; this.onGoal(); }
+      else if (ball.position.x > fc.x + 52.5) { this.scoreA++; this.onGoal(); }
+    }
+    this.updateScoreboard();
 
     if (this.keys.has(" ") && !this.spaceWasDown) {
       this.ballVel.set(fx * 16, 0, fz * 16);
