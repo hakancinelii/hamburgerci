@@ -85,7 +85,16 @@ interface SigHead {
 }
 
 export interface CityAnim {
-  cars: { root: THREE.Group; speed: number; axis: "x" | "z"; dir: number; min: number; max: number }[];
+  cars: {
+    root: THREE.Group;
+    speed: number;
+    axis: "x" | "z";
+    dir: number;
+    min: number;
+    max: number;
+    canTurn: boolean;
+    turnCd: number;
+  }[];
   parkers: Parker[];
   parkingSpots: { x: number; z: number; ry: number }[];
   people: {
@@ -193,6 +202,74 @@ export const ROAD_BANDS: { axis: "x" | "z"; min: number; max: number }[] = [
   ...EW_ROADS.map((r) => ({ axis: "z" as const, min: r.z - r.w / 2, max: r.z + r.w / 2 })),
 ];
 
+// valid intersection nodes (where an NS road crosses an EW road) + lane offsets
+const NS_X = NS_ROADS.map((r) => r.x);
+const EW_Z = EW_ROADS.map((r) => r.z);
+const INTERSECTION_SET = new Set<string>();
+for (const ns of NS_ROADS) {
+  for (const ew of EW_ROADS) {
+    if (ew.x0 <= ns.x && ns.x <= ew.x1 && ns.z0 <= ew.z && ew.z <= ns.z1) {
+      INTERSECTION_SET.add(ns.x + "," + ew.z);
+    }
+  }
+}
+const NS_LANE = 1.6;
+const EW_LANE = 2.3;
+function nearestOf(arr: number[], v: number): number {
+  let best = arr[0];
+  let bd = Infinity;
+  for (const a of arr) {
+    const d = Math.abs(a - v);
+    if (d < bd) {
+      bd = d;
+      best = a;
+    }
+  }
+  return best;
+}
+
+// let some cars turn at intersections onto the perpendicular road
+function tryTurn(c: CityAnim["cars"][number]) {
+  if (!c.canTurn || c.turnCd > 0) return;
+  const TZ = 0.7;
+  const TURN_CHANCE = 0.55;
+  if (c.axis === "z") {
+    const nsx = nearestOf(NS_X, c.root.position.x);
+    if (Math.abs(c.root.position.x - nsx) > 3) return;
+    const ewz = nearestOf(EW_Z, c.root.position.z);
+    if (Math.abs(c.root.position.z - ewz) > TZ) return;
+    if (!INTERSECTION_SET.has(nsx + "," + ewz)) return;
+    if (Math.random() > TURN_CHANCE) return;
+    const right = Math.random() < 0.5;
+    const newDir = c.dir > 0 ? (right ? 1 : -1) : right ? -1 : 1;
+    const lane = EW_LANE * (newDir > 0 ? 1 : -1);
+    c.axis = "x";
+    c.dir = newDir;
+    c.root.position.z = ewz + lane;
+    const ew = EW_ROADS.find((r) => r.z === ewz)!;
+    c.min = ew.x0 + 1.5;
+    c.max = ew.x1 - 1.5;
+    c.turnCd = 4;
+  } else {
+    const ewz = nearestOf(EW_Z, c.root.position.z);
+    if (Math.abs(c.root.position.z - ewz) > 3) return;
+    const nsx = nearestOf(NS_X, c.root.position.x);
+    if (Math.abs(c.root.position.x - nsx) > TZ) return;
+    if (!INTERSECTION_SET.has(nsx + "," + ewz)) return;
+    if (Math.random() > TURN_CHANCE) return;
+    const right = Math.random() < 0.5;
+    const newDir = c.dir > 0 ? (right ? 1 : -1) : right ? -1 : 1;
+    const lane = NS_LANE * (newDir > 0 ? 1 : -1);
+    c.axis = "z";
+    c.dir = newDir;
+    c.root.position.x = nsx + lane;
+    const ns = NS_ROADS.find((r) => r.x === nsx)!;
+    c.min = ns.z0 + 1.5;
+    c.max = ns.z1 - 1.5;
+    c.turnCd = 4;
+  }
+}
+
 function buildRoadGrid(g: THREE.Group) {
   const asphalt = mat(0x3a3f46, 0.95);
   const line = mat(0xe8d090, 0.7, 0.05);
@@ -275,22 +352,23 @@ function makeTurkishFlagTexture(): THREE.CanvasTexture {
   const x = c.getContext("2d")!;
   x.fillStyle = "#E30A17";
   x.fillRect(0, 0, 300, 200);
-  // crescent (white disc carved by a red disc), tilted 45° like the Turkish flag
+  // crescent: official proportions (white disc r=G/2, carve disc offset G/2,
+  // star outer r=G/4 at distance G) — crescent tilted 90° as requested
   x.save();
-  x.translate(115, 100);
+  x.translate(50, 100);
   x.rotate((90 * Math.PI) / 180);
-  x.translate(-115, -100);
+  x.translate(-50, -100);
   x.fillStyle = "#ffffff";
   x.beginPath();
-  x.arc(115, 100, 48, 0, Math.PI * 2);
+  x.arc(50, 100, 50, 0, Math.PI * 2);
   x.fill();
   x.fillStyle = "#E30A17";
   x.beginPath();
-  x.arc(138, 100, 40, 0, Math.PI * 2);
+  x.arc(100, 100, 50, 0, Math.PI * 2);
   x.fill();
   x.restore();
-  // star
-  drawStar(x, 178, 100, 5, 34, 14);
+  // star (realistic size + distance from the crescent)
+  drawStar(x, 150, 100, 5, 25, 10);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -345,22 +423,22 @@ function makeTurkishFlagVertTexture(): THREE.CanvasTexture {
   const x = c.getContext("2d")!;
   x.fillStyle = "#E30A17";
   x.fillRect(0, 0, 200, 300);
-  // crescent near the top, tilted 45° like the Turkish flag
+  // crescent on TOP, star BELOW, official proportions, crescent tilted 90°
   x.save();
-  x.translate(100, 75);
+  x.translate(100, 105);
   x.rotate((90 * Math.PI) / 180);
-  x.translate(-100, -75);
+  x.translate(-100, -105);
   x.fillStyle = "#ffffff";
   x.beginPath();
-  x.arc(100, 75, 44, 0, Math.PI * 2);
+  x.arc(100, 105, 50, 0, Math.PI * 2);
   x.fill();
   x.fillStyle = "#E30A17";
   x.beginPath();
-  x.arc(124, 75, 37, 0, Math.PI * 2);
+  x.arc(100, 155, 50, 0, Math.PI * 2);
   x.fill();
   x.restore();
-  // star below the crescent
-  drawStar(x, 100, 195, 5, 36, 15);
+  // star below, realistic size and distance (centre 100 px below the crescent)
+  drawStar(x, 100, 205, 5, 25, 10);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -454,12 +532,17 @@ function buildBlocks(g: THREE.Group, rand: () => number) {
     return false;
   };
 
+  // Ada 11 / Parsel 2 (A11·P2) — clear all buildings from this parcel
+  const A11P2 = { x0: -137, x1: -17.6, z0: 17.2, z1: 85 };
+  const inA11P2 = (lot: Lot) =>
+    lot.x >= A11P2.x0 && lot.x <= A11P2.x1 && lot.z >= A11P2.z0 && lot.z <= A11P2.z1;
+
   // find the building nearest the requested flag location (world 22,16)
   const FLAG_AT = { x: 22, z: 16 };
   let flagIdx = -1;
   let flagDist = Infinity;
   for (let i = 0; i < lots.length; i++) {
-    if (hitsRoad(lots[i])) continue;
+    if (hitsRoad(lots[i]) || inA11P2(lots[i])) continue;
     const d = Math.hypot(lots[i].x - FLAG_AT.x, lots[i].z - FLAG_AT.z);
     if (d < flagDist) {
       flagDist = d;
@@ -468,7 +551,7 @@ function buildBlocks(g: THREE.Group, rand: () => number) {
   }
 
   for (let i = 0; i < lots.length; i++) {
-    if (hitsRoad(lots[i])) continue;
+    if (hitsRoad(lots[i]) || inA11P2(lots[i])) continue;
     g.add(makeBuilding(lots[i], i, rand, i === flagIdx));
   }
 }
@@ -876,8 +959,13 @@ export function makeCar(color: number, kind = 0): THREE.Group {
     const bl = mat(0x2979ff, 0.4);
     bl.emissive = new THREE.Color(0x2979ff);
     bl.emissiveIntensity = 0.8;
-    g.add(box(0.24, 0.1, 0.26, rl, -0.13, cabY + cabH + 0.2, 0, false, false));
-    g.add(box(0.24, 0.1, 0.26, bl, 0.13, cabY + cabH + 0.2, 0, false, false));
+    // roof light bar: rotated 90° and shifted to the right side of the roof
+    const bar = new THREE.Group();
+    bar.add(box(0.24, 0.1, 0.26, rl, -0.13, 0, 0, false, false));
+    bar.add(box(0.24, 0.1, 0.26, bl, 0.13, 0, 0, false, false));
+    bar.rotation.y = Math.PI / 2;
+    bar.position.set(0, cabY + cabH + 0.2, 0.22);
+    g.add(bar);
     g.add(box(L * 0.22, hBody * 0.9, 0.04, dark, 0.4, 0.45, W / 2 + 0.01, false, false));
     g.add(box(L * 0.22, hBody * 0.9, 0.04, dark, 0.4, 0.45, -W / 2 - 0.01, false, false));
   }
@@ -1136,6 +1224,8 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
       dir: i % 2 === 0 ? 1 : -1,
       min: -48 * S,
       max: 70 * S,
+      canTurn: i % 3 !== 1,
+      turnCd: 0,
     });
   }
   for (let i = 0; i < 10; i++) {
@@ -1152,6 +1242,8 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
       dir: i % 2 === 0 ? 1 : -1,
       min: -50 * S,
       max: 50 * S,
+      canTurn: i % 3 !== 1,
+      turnCd: 0,
     });
   }
   for (let i = 0; i < 8; i++) {
@@ -1168,6 +1260,8 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
       dir: i % 2 === 0 ? 1 : -1,
       min: -40 * S,
       max: 55 * S,
+      canTurn: i % 3 !== 1,
+      turnCd: 0,
     });
   }
 }
@@ -1607,6 +1701,8 @@ export function updateCity(anim: CityAnim, dt: number, t: number) {
   updateSignal(anim, dt);
   const veh = buildVehicles(anim);
   for (const c of anim.cars) {
+    if (c.turnCd > 0) c.turnCd -= dt;
+    tryTurn(c);
     const nx = c.axis === "z" ? c.root.position.x : c.root.position.x + c.dir * c.speed * dt;
     const nz = c.axis === "z" ? c.root.position.z + c.dir * c.speed * dt : c.root.position.z;
     const lane = c.axis === "z" ? nx : nz;
