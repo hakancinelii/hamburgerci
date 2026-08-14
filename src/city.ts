@@ -459,6 +459,64 @@ function addTurkishFlagFull(g: THREE.Group, bw: number, bd: number, h: number) {
   g.add(flag);
 }
 
+// enclose a parcel rectangle with a wooden fence + a gate on the south side
+function addPlotFence(g: THREE.Group, r: { x0: number; x1: number; z0: number; z1: number }) {
+  const post = mat(0x6d4c41, 0.8);
+  const rail = mat(0x8d6e63, 0.85);
+  const gateM = mat(0x5d4037, 0.8);
+  const x0 = r.x0;
+  const x1 = r.x1;
+  const z0 = r.z0;
+  const z1 = r.z1;
+  const GAP = 4;
+  const gapCx = gapCenter(x0, x1);
+
+  const postsX = (z: number) => {
+    for (let x = x0; x <= x1 + 0.01; x += 6) g.add(box(0.3, 1.8, 0.3, post, x, 0.9, z));
+  };
+  const postsZ = (x: number) => {
+    for (let z = z0; z <= z1 + 0.01; z += 6) g.add(box(0.3, 1.8, 0.3, post, x, 0.9, z));
+  };
+  const railX = (xs: number, xe: number, z: number) => {
+    const len = xe - xs;
+    if (len <= 0) return;
+    const cx = (xs + xe) / 2;
+    g.add(box(len, 0.12, 0.12, rail, cx, 0.6, z));
+    g.add(box(len, 0.12, 0.12, rail, cx, 1.4, z));
+  };
+  const railZ = (zs: number, ze: number, x: number) => {
+    const len = ze - zs;
+    if (len <= 0) return;
+    const cz = (zs + ze) / 2;
+    g.add(box(0.12, 0.12, len, rail, x, 0.6, cz));
+    g.add(box(0.12, 0.12, len, rail, x, 1.4, cz));
+  };
+
+  // south side (gate gap in the middle)
+  postsX(z0);
+  railX(x0, gapCx - GAP / 2, z0);
+  railX(gapCx + GAP / 2, x1, z0);
+  // north side
+  postsX(z1);
+  railX(x0, x1, z1);
+  // west + east sides
+  postsZ(x0);
+  railZ(z0, z1, x0);
+  postsZ(x1);
+  railZ(z0, z1, x1);
+
+  // gate: two pillars + two leaves
+  g.add(box(0.4, 2.2, 0.4, post, gapCx - GAP / 2, 1.1, z0));
+  g.add(box(0.4, 2.2, 0.4, post, gapCx + GAP / 2, 1.1, z0));
+  const leafW = GAP / 2 - 0.2;
+  g.add(box(leafW, 1.7, 0.12, gateM, gapCx - GAP / 4, 0.95, z0 + 0.12));
+  g.add(box(leafW, 1.7, 0.12, gateM, gapCx + GAP / 4, 0.95, z0 + 0.12));
+}
+
+function gapCenter(a: number, b: number): number {
+  return (a + b) / 2;
+}
+
 function buildBlocks(g: THREE.Group, rand: () => number) {
   type Lot = { x: number; z: number; w: number; d: number; face: number };
   const lots: Lot[] = [];
@@ -554,6 +612,8 @@ function buildBlocks(g: THREE.Group, rand: () => number) {
     if (hitsRoad(lots[i]) || inA11P2(lots[i])) continue;
     g.add(makeBuilding(lots[i], i, rand, i === flagIdx));
   }
+
+  addPlotFence(g, A11P2);
 }
 
 function makeBuilding(lot: { x: number; z: number; w: number; d: number; face: number }, seed: number, rand: () => number, flag = false): THREE.Group {
