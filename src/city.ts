@@ -319,17 +319,6 @@ function buildRoadGrid(g: THREE.Group) {
       g.add(planeY(1.7, 0.14, line, x, 0.028, r.z));
     }
   }
-
-  // crosswalks at the central intersection (x = -14, z = 14) — two clean bands, no overlap
-  const stripe = mat(0xe8e4da, 0.75);
-  // across the EW road (pedestrians walk N-S), band centred on x = -14
-  for (const sx of [-15, -13]) {
-    g.add(planeY(0.55, 6.4, stripe, sx, 0.045, 14));
-  }
-  // across the NS road (pedestrians walk E-W), band centred on z = 14
-  for (const sz of [13, 15]) {
-    g.add(planeY(6.8, 0.55, stripe, -14, 0.045, sz));
-  }
 }
 
 function buildSidewalks(g: THREE.Group) {
@@ -338,28 +327,19 @@ function buildSidewalks(g: THREE.Group) {
   joint.transparent = true;
   joint.opacity = 0.5;
 
+  // Shop front plaza only (safe area away from all asphalt roads)
   const pads: [number, number, number, number][] = [
-    [0, 6.6, 22, 3.4],
-    [0, 19, 48 * S, 2.8],
-    [0, 28.8 * S, 42 * S, 2.6],
-    [0, 36.0 * S, 42 * S, 2.6],
-    [0, 48 * S, 36 * S, 2.6],
-    [-10.5, 6, 3.0, 9],
-    [-22 * S, 10.4, 3.0, 28 * S],
-    [22 * S, 10.4, 3.0, 28 * S],
-    [-28 * S, 10.4, 3.0, 40 * S],
-    [28 * S, 10.4, 3.0, 40 * S],
-    [0, -12 * S, 16 * S, 3.0],
-    [0, 80 * S, 40 * S, 2.8],
+    [0, 6.6, 20, 3.2],
+    [-10.5, 6, 2.8, 8.5],
   ];
   for (const [x, z, w, d] of pads) {
     g.add(planeY(w, d, conc, x, 0.025, z));
   }
 
   for (let x = -8; x <= 8; x += 1.6) {
-    g.add(planeY(0.03, 3.2, joint, x, 0.028, 6.6));
+    g.add(planeY(0.03, 3.0, joint, x, 0.028, 6.6));
   }
-  for (let z = 5; z <= 8; z += 1.6) {
+  for (let z = 5.2; z <= 8; z += 1.6) {
     g.add(planeY(16, 0.03, joint, 0, 0.028, z));
   }
 }
