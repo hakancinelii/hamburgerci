@@ -13,6 +13,7 @@ import {
   moveBuildingById,
   rotateBuildingById,
   addCustomBuilding,
+  addCustomParkingLot,
   resetCityBuildings,
   type BuildingInfo,
 } from "./city";
@@ -237,6 +238,7 @@ export class ShopScene {
   scoreB = 0;
   private goalCd = 0;
   private scoreHud: HTMLElement | null = null;
+  private scoreTextCache = "";
   private fieldCenter = new THREE.Vector3(70, 0, -125);
   private pay = { mode: 6, fee: 100, started: false, finished: false, winner: 0 };
   private payEl: HTMLElement | null = null;
@@ -273,16 +275,15 @@ export class ShopScene {
     this.scene.background = new THREE.Color(KASABA.sky.day);
     this.scene.fog = new THREE.FogExp2(KASABA.sky.day, 0.0022);
 
-    this.camera = new THREE.PerspectiveCamera(38, 1, 0.1, 900);
+    this.camera = new THREE.PerspectiveCamera(38, 1, 0.5, 900);
     this.camera.position.copy(this.camBase);
     this.camera.lookAt(this.camTarget);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: "high-performance",
-      logarithmicDepthBuffer: true,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -735,6 +736,8 @@ export class ShopScene {
   selectedBuildingId: string | null = null;
   selectionBox: THREE.BoxHelper | null = null;
   addingBuildingMode = false;
+  addingParkingMode = false;
+  parkingCapacity = 8;
   onBuildingSelect: ((bldg: BuildingInfo | null) => void) | null = null;
 
   toggleEditor(force?: boolean) {
@@ -817,6 +820,15 @@ export class ShopScene {
   addNewBuildingAt(x: number, z: number) {
     if (!this.cityAnim) return;
     const b = addCustomBuilding(this.cityAnim, x, z);
+    if (b) {
+      this.selectBuilding(b.id);
+      sfx.playAdd();
+    }
+  }
+
+  addParkingLotAt(x: number, z: number, capacity: number) {
+    if (!this.cityAnim) return;
+    const b = addCustomParkingLot(this.cityAnim, x, z, capacity);
     if (b) {
       this.selectBuilding(b.id);
       sfx.playAdd();
@@ -1112,9 +1124,13 @@ export class ShopScene {
 
   private updateScoreboard() {
     if (!this.scoreHud) return;
-    this.scoreHud.textContent =
+    const txt =
       `TAKIM A  ${this.scoreA} - ${this.scoreB}  TAKIM B` +
       (this.goalCd > 0 ? "   GOL!" : "");
+    if (txt !== this.scoreTextCache) {
+      this.scoreHud.textContent = txt;
+      this.scoreTextCache = txt;
+    }
   }
 
   private onGoal() {
@@ -1426,7 +1442,7 @@ export class ShopScene {
     const sun = new THREE.DirectionalLight(0xfff2d8, 1.35);
     sun.position.set(8, 16, 10);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(4096, 4096);
+    sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 120;
     sun.shadow.camera.left = -40;
@@ -3227,6 +3243,15 @@ this.steamParticles = new THREE.Points(geo, mat);
         if (this.raycaster.ray.intersectPlane(this.groundPlane, pt)) {
           this.addNewBuildingAt(Math.round(pt.x), Math.round(pt.z));
           this.addingBuildingMode = false;
+          return;
+        }
+      }
+
+      if (this.addingParkingMode) {
+        const pt = new THREE.Vector3();
+        if (this.raycaster.ray.intersectPlane(this.groundPlane, pt)) {
+          this.addParkingLotAt(Math.round(pt.x), Math.round(pt.z), this.parkingCapacity);
+          this.addingParkingMode = false;
           return;
         }
       }

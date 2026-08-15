@@ -127,6 +127,8 @@ export interface BuildingInfo {
   face: number;
   seed: number;
   flag?: boolean;
+  type?: "building" | "parking";
+  capacity?: number;
   deleted?: boolean;
   group?: THREE.Group;
 }
@@ -616,7 +618,6 @@ export function saveCityBuildings(anim: CityAnim) {
   try {
     const list: any[] = [];
     for (const b of anim.buildings.values()) {
-      if (b.deleted) continue;
       list.push({
         id: b.id,
         x: b.x,
@@ -626,6 +627,9 @@ export function saveCityBuildings(anim: CityAnim) {
         face: b.face,
         seed: b.seed,
         flag: b.flag,
+        type: b.type ?? "building",
+        capacity: b.capacity,
+        deleted: b.deleted ?? false,
       });
     }
     localStorage.setItem(STORAGE_KEY_BUILDINGS, JSON.stringify(list));
@@ -647,6 +651,8 @@ export function loadSavedBuildings(): any[] | null {
 export function updateBuildingCollider(anim: CityAnim, b: BuildingInfo) {
   anim.colliders = anim.colliders.filter((c) => c.id !== b.id);
   if (b.deleted) return;
+  // parking lots don't block vehicles from driving over them
+  if (b.type === "parking") return;
   const isRot = Math.abs(Math.sin(b.face)) > 0.5;
   const bw = b.w * 0.82;
   const bd = b.d * 0.78;
@@ -661,6 +667,84 @@ export function updateBuildingCollider(anim: CityAnim, b: BuildingInfo) {
   });
 }
 
+export function makeCustomParkingLot(b: { id: string; x: number; z: number; w: number; d: number; face?: number; capacity?: number }): THREE.Group {
+  const g = new THREE.Group();
+  g.userData.buildingId = b.id;
+  g.userData.isParkingLot = true;
+  g.position.set(b.x, 0, b.z);
+  g.rotation.y = b.face ?? 0;
+
+  const cap = b.capacity ?? 8;
+  const carsPerRow = 4;
+  const rowCount = Math.max(1, Math.ceil(cap / carsPerRow));
+  const padW = b.w;
+  const padD = b.d;
+  const asphalt = mat(0x2b3036, 0.95);
+  const line = mat(0xe8e4da, 0.7);
+  line.emissive = new THREE.Color(0x222222);
+  line.emissiveIntensity = 0.05;
+
+  // Ground asphalt pad
+  g.add(planeY(padW, padD, asphalt, 0, 0.013, 0));
+
+  // Outer border lines
+  g.add(planeY(padW, 0.12, line, 0, 0.02, -padD / 2));
+  g.add(planeY(padW, 0.12, line, 0, 0.02, padD / 2));
+  g.add(planeY(0.12, padD, line, -padW / 2, 0.02, 0));
+  g.add(planeY(0.12, padD, line, padW / 2, 0.02, 0));
+
+  // Parking sign with "P"
+  const signPole = box(0.12, 2.4, 0.12, mat(0x444444, 0.8), -padW / 2 + 0.6, 1.2, -padD / 2 + 0.6);
+  g.add(signPole);
+  const pSign = box(0.7, 0.7, 0.1, mat(0x1976d2, 0.5), -padW / 2 + 0.6, 2.4, -padD / 2 + 0.6);
+  g.add(pSign);
+
+  // Divider lines between parking bays
+  const rowSpacing = padD / rowCount;
+  for (let r = 0; r < rowCount; r++) {
+    const rowZ = -padD / 2 + (r + 0.5) * rowSpacing;
+    for (let i = 0; i <= carsPerRow; i++) {
+      const bayX = -padW / 2 + (i * padW) / carsPerRow;
+      g.add(planeY(0.08, rowSpacing * 0.8, line, bayX, 0.02, rowZ));
+    }
+  }
+
+  return g;
+}
+
+export function registerParkingSpots(anim: CityAnim) {
+  const spots: { x: number; z: number; ry: number }[] = [];
+  // default lot
+  const cx = 12, cz = -4.5;
+  const rows = [cz - 7.5, cz - 4.5, cz - 1.5, cz + 1.5];
+  const faces = [-Math.PI / 2, Math.PI / 2];
+  for (let r = 0; r < rows.length; r++) {
+    for (let i = 0; i < 4; i++) {
+      spots.push({ x: cx - 3 + i * 2, z: rows[r], ry: faces[r % 2] });
+    }
+  }
+  // custom lots
+  for (const b of anim.buildings.values()) {
+    if (b.deleted || b.type !== "parking") continue;
+    const cap = b.capacity ?? 8;
+    const carsPerRow = 4;
+    const rowCount = Math.max(1, Math.ceil(cap / carsPerRow));
+    const rowSpacing = b.d / rowCount;
+    for (let r = 0; r < rowCount; r++) {
+      const localZ = -b.d / 2 + (r + 0.5) * rowSpacing;
+      for (let i = 0; i < carsPerRow; i++) {
+        const localX = -b.w / 2 + ((i + 0.5) * b.w) / carsPerRow;
+        const cos = Math.cos(b.face);
+        const sin = Math.sin(b.face);
+        const worldX = b.x + localX * cos - localZ * sin;
+        const worldZ = b.z + localX * sin + localZ * cos;
+        spots.push({ x: worldX, z: worldZ, ry: b.face + (r % 2 === 0 ? Math.PI / 2 : -Math.PI / 2) });
+      }
+    }
+  }
+  anim.parkingSpots = spots;
+}
+
 export function removeBuildingById(anim: CityAnim, id: string): boolean {
   const b = anim.buildings.get(id);
   if (!b || b.deleted) return false;
@@ -669,6 +753,7 @@ export function removeBuildingById(anim: CityAnim, id: string): boolean {
   }
   b.deleted = true;
   updateBuildingCollider(anim, b);
+  registerParkingSpots(anim);
   saveCityBuildings(anim);
   return true;
 }
@@ -680,6 +765,7 @@ export function moveBuildingById(anim: CityAnim, id: string, dx: number, dz: num
   b.z += dz;
   b.group.position.set(b.x, 0, b.z);
   updateBuildingCollider(anim, b);
+  registerParkingSpots(anim);
   saveCityBuildings(anim);
   return true;
 }
@@ -691,6 +777,7 @@ export function setBuildingPosition(anim: CityAnim, id: string, x: number, z: nu
   b.z = z;
   b.group.position.set(b.x, 0, b.z);
   updateBuildingCollider(anim, b);
+  registerParkingSpots(anim);
   saveCityBuildings(anim);
   return true;
 }
@@ -701,6 +788,7 @@ export function rotateBuildingById(anim: CityAnim, id: string): boolean {
   b.face = (b.face + Math.PI / 2) % (Math.PI * 2);
   b.group.rotation.y = b.face;
   updateBuildingCollider(anim, b);
+  registerParkingSpots(anim);
   saveCityBuildings(anim);
   return true;
 }
@@ -717,6 +805,7 @@ export function addCustomBuilding(anim: CityAnim, x: number, z: number, w = 8, d
     d,
     face: 0,
     seed,
+    type: "building",
   };
   const grp = makeBuilding(bInfo, seed, rng(seed), false);
   grp.userData.buildingId = id;
@@ -724,6 +813,33 @@ export function addCustomBuilding(anim: CityAnim, x: number, z: number, w = 8, d
   anim.blocksGroup.add(grp);
   anim.buildings.set(id, bInfo);
   updateBuildingCollider(anim, bInfo);
+  saveCityBuildings(anim);
+  return bInfo;
+}
+
+export function addCustomParkingLot(anim: CityAnim, x: number, z: number, capacity = 8): BuildingInfo | null {
+  if (!anim.blocksGroup) return null;
+  const id = "lot_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+  const carsPerRow = 4;
+  const rowCount = Math.max(1, Math.ceil(capacity / carsPerRow));
+  const w = 9.2;
+  const d = rowCount * 5.2;
+  const bInfo: BuildingInfo = {
+    id,
+    x,
+    z,
+    w,
+    d,
+    face: 0,
+    seed: 0,
+    type: "parking",
+    capacity,
+  };
+  const grp = makeCustomParkingLot(bInfo);
+  bInfo.group = grp;
+  anim.blocksGroup.add(grp);
+  anim.buildings.set(id, bInfo);
+  registerParkingSpots(anim);
   saveCityBuildings(anim);
   return bInfo;
 }
@@ -759,14 +875,22 @@ function buildBlocks(g: THREE.Group, rand: () => number, anim: CityAnim) {
         face: b.face,
         seed: b.seed,
         flag: b.flag,
+        type: b.type ?? "building",
+        capacity: b.capacity,
       };
-      const grp = makeBuilding(bInfo, b.seed, rng(b.seed), b.flag);
+      let grp: THREE.Group;
+      if (bInfo.type === "parking") {
+        grp = makeCustomParkingLot(bInfo);
+      } else {
+        grp = makeBuilding(bInfo, b.seed, rng(b.seed), b.flag);
+      }
       grp.userData.buildingId = b.id;
       bInfo.group = grp;
       g.add(grp);
       anim.buildings.set(b.id, bInfo);
       updateBuildingCollider(anim, bInfo);
     }
+    registerParkingSpots(anim);
     return;
   }
 
@@ -889,6 +1013,221 @@ function buildBlocks(g: THREE.Group, rand: () => number, anim: CityAnim) {
   }
 
   addPlotFence(g, A11P2);
+  buildFarm(g, A11P2);
+}
+
+// ── Farm with colored ground, crop rows, and animals ──
+
+function buildFarm(g: THREE.Group, r: { x0: number; x1: number; z0: number; z1: number }) {
+  const cx = (r.x0 + r.x1) / 2;
+  const cz = (r.z0 + r.z1) / 2;
+  const fw = r.x1 - r.x0;
+  const fd = r.z1 - r.z0;
+
+  // 1) Farm ground — earthy brown field
+  const farmGround = new THREE.MeshStandardMaterial({
+    color: 0x8B7355,
+    roughness: 0.95,
+    metalness: 0,
+  });
+  farmGround.polygonOffset = true;
+  farmGround.polygonOffsetFactor = 1;
+  farmGround.polygonOffsetUnits = 1;
+  g.add(planeY(fw - 1, fd - 1, farmGround, cx, 0.02, cz));
+
+  // 2) Crop rows (lighter stripes)
+  const cropMat = new THREE.MeshStandardMaterial({
+    color: 0x9AAF5E,
+    roughness: 0.9,
+    metalness: 0,
+  });
+  const rowW = 1.8;
+  const rowGap = 4;
+  // Left half: crop field rows
+  for (let x = r.x0 + 6; x < cx - 10; x += rowGap) {
+    const rowLen = fd * 0.6;
+    const rowMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(rowW, 0.15, rowLen),
+      cropMat,
+    );
+    rowMesh.position.set(x, 0.08, cz + 5);
+    rowMesh.receiveShadow = true;
+    g.add(rowMesh);
+  }
+
+  // 3) Hay bales (scattered)
+  const hayMat = mat(0xD4A840, 0.85);
+  const hayPositions = [
+    { x: r.x0 + 12, z: r.z0 + 10 },
+    { x: r.x0 + 16, z: r.z0 + 10 },
+    { x: r.x0 + 14, z: r.z0 + 14 },
+    { x: r.x1 - 15, z: r.z1 - 12 },
+    { x: r.x1 - 20, z: r.z1 - 10 },
+  ];
+  for (const hp of hayPositions) {
+    g.add(cyl(1.2, 1.2, 1.0, hayMat, hp.x, 0.5, hp.z, 16));
+  }
+
+  // 4) Animals — Cows
+  const cowPositions = [
+    { x: cx + 15, z: cz - 8, ry: 0.3 },
+    { x: cx + 20, z: cz - 3, ry: -0.5 },
+    { x: cx + 10, z: cz + 5, ry: 1.2 },
+    { x: cx + 25, z: cz + 10, ry: -0.8 },
+    { x: cx + 18, z: cz + 15, ry: 0.6 },
+  ];
+  for (const cp of cowPositions) {
+    g.add(makeCowModel(cp.x, cp.z, cp.ry));
+  }
+
+  // 5) Animals — Sheep
+  const sheepPositions = [
+    { x: cx - 5, z: cz + 15, ry: 0.4 },
+    { x: cx - 8, z: cz + 18, ry: -0.7 },
+    { x: cx - 3, z: cz + 20, ry: 1.0 },
+    { x: cx + 2, z: cz + 22, ry: -0.3 },
+    { x: cx - 10, z: cz + 25, ry: 0.8 },
+    { x: cx - 6, z: cz + 28, ry: -1.1 },
+  ];
+  for (const sp of sheepPositions) {
+    g.add(makeSheepModel(sp.x, sp.z, sp.ry));
+  }
+
+  // 6) Animals — Chickens
+  const chickenPositions = [
+    { x: r.x0 + 25, z: cz, ry: 0.5 },
+    { x: r.x0 + 28, z: cz + 2, ry: -0.4 },
+    { x: r.x0 + 23, z: cz + 3, ry: 1.1 },
+    { x: r.x0 + 30, z: cz - 1, ry: -0.9 },
+    { x: r.x0 + 26, z: cz + 5, ry: 0.2 },
+    { x: r.x0 + 32, z: cz + 4, ry: -0.6 },
+    { x: r.x0 + 27, z: cz - 3, ry: 0.7 },
+  ];
+  for (const ch of chickenPositions) {
+    g.add(makeChickenModel(ch.x, ch.z, ch.ry));
+  }
+
+  // 7) Water trough
+  const troughMat = mat(0x5D4037, 0.8);
+  const waterMat = mat(0x4FC3F7, 0.3, 0.1);
+  const trough = new THREE.Group();
+  trough.add(box(3, 0.6, 1, troughMat, 0, 0.3, 0));
+  trough.add(box(2.6, 0.1, 0.6, waterMat, 0, 0.55, 0));
+  trough.position.set(cx + 15, 0, cz - 15);
+  g.add(trough);
+
+  // 8) A small barn/shed
+  const barnWall = mat(0x8B0000, 0.85);
+  const barnRoof = mat(0x4A3728, 0.9);
+  const barnDoor = mat(0x5D4037, 0.8);
+  const barn = new THREE.Group();
+  barn.add(box(8, 5, 6, barnWall, 0, 2.5, 0));
+  // Roof (triangular prism approximation using a rotated box)
+  const roofMesh = box(9, 0.3, 7.2, barnRoof, 0, 5.2, 0);
+  barn.add(roofMesh);
+  const roofL = box(5.2, 0.3, 7.2, barnRoof, -1.8, 5.8, 0);
+  roofL.rotation.z = 0.45;
+  barn.add(roofL);
+  const roofR = box(5.2, 0.3, 7.2, barnRoof, 1.8, 5.8, 0);
+  roofR.rotation.z = -0.45;
+  barn.add(roofR);
+  // Door
+  barn.add(box(2, 3.5, 0.2, barnDoor, 0, 1.75, -3.1));
+  barn.position.set(r.x1 - 12, 0, r.z0 + 12);
+  g.add(barn);
+}
+
+function makeCowModel(x: number, z: number, ry: number): THREE.Group {
+  const cow = new THREE.Group();
+  const bodyMat = mat(0xF5F5F5, 0.85);
+  const spotMat = mat(0x2C2C2C, 0.85);
+  const legMat = mat(0xF5F5F5, 0.8);
+  const headMat = mat(0xF5F5F5, 0.85);
+  const noseMat = mat(0xFFB6C1, 0.7);
+
+  // Body
+  cow.add(box(2.2, 1.4, 1.2, bodyMat, 0, 1.4, 0));
+  // Spots
+  cow.add(box(0.7, 0.5, 0.6, spotMat, -0.4, 1.7, 0.35));
+  cow.add(box(0.5, 0.4, 0.5, spotMat, 0.5, 1.5, -0.3));
+  // Head
+  cow.add(box(0.7, 0.7, 0.7, headMat, 1.3, 1.8, 0));
+  // Nose
+  cow.add(box(0.4, 0.3, 0.4, noseMat, 1.7, 1.6, 0));
+  // Legs
+  cow.add(box(0.25, 0.7, 0.25, legMat, -0.7, 0.35, 0.35));
+  cow.add(box(0.25, 0.7, 0.25, legMat, -0.7, 0.35, -0.35));
+  cow.add(box(0.25, 0.7, 0.25, legMat, 0.7, 0.35, 0.35));
+  cow.add(box(0.25, 0.7, 0.25, legMat, 0.7, 0.35, -0.35));
+  // Tail
+  cow.add(cyl(0.04, 0.02, 1.2, spotMat, -1.3, 1.6, 0, 6));
+
+  cow.position.set(x, 0, z);
+  cow.rotation.y = ry;
+  return cow;
+}
+
+function makeSheepModel(x: number, z: number, ry: number): THREE.Group {
+  const sheep = new THREE.Group();
+  const woolMat = mat(0xFAFAFA, 0.95);
+  const faceMat = mat(0x3E3E3E, 0.85);
+  const legMat = mat(0x3E3E3E, 0.8);
+
+  // Fluffy body (sphere-ish)
+  const bodyGeo = new THREE.SphereGeometry(0.7, 10, 8);
+  bodyGeo.scale(1.3, 0.9, 1.0);
+  const body = new THREE.Mesh(bodyGeo, woolMat);
+  body.position.set(0, 1.0, 0);
+  body.castShadow = true;
+  sheep.add(body);
+
+  // Head
+  sheep.add(box(0.4, 0.45, 0.4, faceMat, 0.9, 1.1, 0));
+  // Legs
+  sheep.add(box(0.15, 0.5, 0.15, legMat, -0.4, 0.25, 0.3));
+  sheep.add(box(0.15, 0.5, 0.15, legMat, -0.4, 0.25, -0.3));
+  sheep.add(box(0.15, 0.5, 0.15, legMat, 0.4, 0.25, 0.3));
+  sheep.add(box(0.15, 0.5, 0.15, legMat, 0.4, 0.25, -0.3));
+
+  sheep.position.set(x, 0, z);
+  sheep.rotation.y = ry;
+  return sheep;
+}
+
+function makeChickenModel(x: number, z: number, ry: number): THREE.Group {
+  const chicken = new THREE.Group();
+  const bodyMat = mat(0xD2691E, 0.85);
+  const headMat = mat(0xD2691E, 0.85);
+  const beakMat = mat(0xFFA500, 0.7);
+  const combMat = mat(0xFF0000, 0.7);
+  const legMat = mat(0xFFA500, 0.75);
+
+  // Body
+  const bodyGeo = new THREE.SphereGeometry(0.3, 8, 6);
+  bodyGeo.scale(1.2, 1.0, 0.9);
+  const body = new THREE.Mesh(bodyGeo, bodyMat);
+  body.position.set(0, 0.45, 0);
+  body.castShadow = true;
+  chicken.add(body);
+
+  // Head
+  const headGeo = new THREE.SphereGeometry(0.15, 8, 6);
+  const head = new THREE.Mesh(headGeo, headMat);
+  head.position.set(0.35, 0.65, 0);
+  head.castShadow = true;
+  chicken.add(head);
+
+  // Beak
+  chicken.add(box(0.12, 0.06, 0.06, beakMat, 0.52, 0.62, 0));
+  // Comb
+  chicken.add(box(0.08, 0.1, 0.06, combMat, 0.35, 0.78, 0));
+  // Legs
+  chicken.add(cyl(0.02, 0.02, 0.2, legMat, -0.08, 0.1, 0, 4));
+  chicken.add(cyl(0.02, 0.02, 0.2, legMat, 0.08, 0.1, 0, 4));
+
+  chicken.position.set(x, 0, z);
+  chicken.rotation.y = ry;
+  return chicken;
 }
 
 function makeBuilding(lot: { x: number; z: number; w: number; d: number; face: number; id?: string }, seed: number, rand: () => number, flag = false): THREE.Group {

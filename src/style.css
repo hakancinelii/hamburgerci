@@ -831,3 +831,73 @@ html, body {
   }
 }
 
+/* ── Parking Lot Editor Section ── */
+
+.editor-parking-section {
+  margin-bottom: 4px;
+}
+
+.parking-capacity-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.parking-label {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.parking-slider {
+  flex: 1;
+  height: 6px;
+  -webkit-appearance: none;
+  appearance: none;
+  background: var(--edge);
+  border-radius: 4px;
+  outline: none;
+  cursor: pointer;
+}
+.parking-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #1976d2;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.25);
+  cursor: pointer;
+}
+.parking-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #1976d2;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.25);
+  cursor: pointer;
+}
+
+.parking-cap-value {
+  font-size: 11px;
+  font-weight: 800;
+  color: #1976d2;
+  min-width: 40px;
+  text-align: right;
+}
+
+.parking-btn {
+  background: linear-gradient(135deg, #1976d2, #1565c0) !important;
+  color: #fff !important;
+  border: none !important;
+}
+.parking-btn:hover {
+  filter: brightness(1.1);
+}
+.parking-btn:active {
+  transform: scale(0.96);
+}

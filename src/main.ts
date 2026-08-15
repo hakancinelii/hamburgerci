@@ -526,11 +526,35 @@ document.getElementById("btn-bldg-delete")?.addEventListener("click", () => {
 // Add new building
 document.getElementById("btn-bldg-add")?.addEventListener("click", () => {
   scene.addingBuildingMode = true;
+  scene.addingParkingMode = false;
   scene.clearBuildingSelection();
   if (editorStatus) {
     editorStatus.innerHTML = `➕ <strong style="color:var(--green-dark);">Yeni Bina Ekle:</strong><br>Haritada boş bir noktaya tıklayın!`;
   }
   toast("Yeni binayı koymak istediğin yere tıkla! 🏗️");
+});
+
+// Parking lot capacity slider
+const parkingSlider = document.getElementById("parking-capacity") as HTMLInputElement | null;
+const parkingCapLabel = document.getElementById("parking-cap-label");
+if (parkingSlider) {
+  parkingSlider.addEventListener("input", () => {
+    const val = parseInt(parkingSlider.value, 10);
+    scene.parkingCapacity = val;
+    if (parkingCapLabel) parkingCapLabel.textContent = val + " araç";
+  });
+}
+
+// Add parking lot
+document.getElementById("btn-parking-add")?.addEventListener("click", () => {
+  scene.addingParkingMode = true;
+  scene.addingBuildingMode = false;
+  scene.clearBuildingSelection();
+  const cap = scene.parkingCapacity;
+  if (editorStatus) {
+    editorStatus.innerHTML = `🅿️ <strong style="color:#1976d2;">${cap} Araçlık Otopark Ekle:</strong><br>Haritada konumu tıklayarak seçin!`;
+  }
+  toast(`${cap} araçlık otopark yerleştirmek için haritaya tıkla! 🅿️`);
 });
 
 // Reset city layout
@@ -542,4 +566,15 @@ document.getElementById("btn-city-reset")?.addEventListener("click", () => {
 hideBoot();
 openModal("modal-menu");
 paintAll(state, pickCustomer);
-requestAnimationFrame(frame);
+
+let lastRender = 0;
+const targetFPS = 30;
+function loop(time: number) {
+  const delta = time - lastRender;
+  if (delta >= 1000 / targetFPS) {
+    frame();
+    lastRender = time;
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
