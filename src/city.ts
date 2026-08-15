@@ -112,8 +112,23 @@ export interface CityAnim {
   bus: BusInfo | null;
   busPeds: BusPed[];
   sig: { ns: Signal; ew: Signal; phase: number; timer: number; heads: SigHead[] };
-  colliders: { minX: number; maxX: number; minZ: number; maxZ: number }[];
+  colliders: { id?: string; minX: number; maxX: number; minZ: number; maxZ: number }[];
   vehicles: THREE.Group[];
+  buildings: Map<string, BuildingInfo>;
+  blocksGroup: THREE.Group | null;
+}
+
+export interface BuildingInfo {
+  id: string;
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  face: number;
+  seed: number;
+  flag?: boolean;
+  deleted?: boolean;
+  group?: THREE.Group;
 }
 
 interface Parker {
@@ -162,7 +177,19 @@ interface BusPed {
 
 export function buildCity(scene: THREE.Scene, parent: THREE.Group): CityAnim {
   const rand = rng(42);
-  const anim: CityAnim = { cars: [], parkers: [], parkingSpots: [], people: [], bus: null, busPeds: [], sig: { ns: "green", ew: "red", phase: 0, timer: 7, heads: [] }, colliders: [], vehicles: [] };
+  const anim: CityAnim = {
+    cars: [],
+    parkers: [],
+    parkingSpots: [],
+    people: [],
+    bus: null,
+    busPeds: [],
+    sig: { ns: "green", ew: "red", phase: 0, timer: 7, heads: [] },
+    colliders: [],
+    vehicles: [],
+    buildings: new Map(),
+    blocksGroup: null,
+  };
   void scene;
 
   buildRoadGrid(parent);
@@ -583,7 +610,166 @@ function gapCenter(a: number, b: number): number {
   return (a + b) / 2;
 }
 
+const STORAGE_KEY_BUILDINGS = "hamburgerci_custom_buildings";
+
+export function saveCityBuildings(anim: CityAnim) {
+  try {
+    const list: any[] = [];
+    for (const b of anim.buildings.values()) {
+      if (b.deleted) continue;
+      list.push({
+        id: b.id,
+        x: b.x,
+        z: b.z,
+        w: b.w,
+        d: b.d,
+        face: b.face,
+        seed: b.seed,
+        flag: b.flag,
+      });
+    }
+    localStorage.setItem(STORAGE_KEY_BUILDINGS, JSON.stringify(list));
+  } catch (e) {
+    console.error("Failed to save buildings", e);
+  }
+}
+
+export function loadSavedBuildings(): any[] | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_BUILDINGS);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch (e) {
+    return null;
+  }
+}
+
+export function updateBuildingCollider(anim: CityAnim, b: BuildingInfo) {
+  anim.colliders = anim.colliders.filter((c) => c.id !== b.id);
+  if (b.deleted) return;
+  const isRot = Math.abs(Math.sin(b.face)) > 0.5;
+  const bw = b.w * 0.82;
+  const bd = b.d * 0.78;
+  const effW = isRot ? bd : bw;
+  const effD = isRot ? bw : bd;
+  anim.colliders.push({
+    id: b.id,
+    minX: b.x - effW / 2,
+    maxX: b.x + effW / 2,
+    minZ: b.z - effD / 2,
+    maxZ: b.z + effD / 2,
+  });
+}
+
+export function removeBuildingById(anim: CityAnim, id: string): boolean {
+  const b = anim.buildings.get(id);
+  if (!b || b.deleted) return false;
+  if (b.group && b.group.parent) {
+    b.group.parent.remove(b.group);
+  }
+  b.deleted = true;
+  updateBuildingCollider(anim, b);
+  saveCityBuildings(anim);
+  return true;
+}
+
+export function moveBuildingById(anim: CityAnim, id: string, dx: number, dz: number): boolean {
+  const b = anim.buildings.get(id);
+  if (!b || b.deleted || !b.group) return false;
+  b.x += dx;
+  b.z += dz;
+  b.group.position.set(b.x, 0, b.z);
+  updateBuildingCollider(anim, b);
+  saveCityBuildings(anim);
+  return true;
+}
+
+export function setBuildingPosition(anim: CityAnim, id: string, x: number, z: number): boolean {
+  const b = anim.buildings.get(id);
+  if (!b || b.deleted || !b.group) return false;
+  b.x = x;
+  b.z = z;
+  b.group.position.set(b.x, 0, b.z);
+  updateBuildingCollider(anim, b);
+  saveCityBuildings(anim);
+  return true;
+}
+
+export function rotateBuildingById(anim: CityAnim, id: string): boolean {
+  const b = anim.buildings.get(id);
+  if (!b || b.deleted || !b.group) return false;
+  b.face = (b.face + Math.PI / 2) % (Math.PI * 2);
+  b.group.rotation.y = b.face;
+  updateBuildingCollider(anim, b);
+  saveCityBuildings(anim);
+  return true;
+}
+
+export function addCustomBuilding(anim: CityAnim, x: number, z: number, w = 8, d = 8): BuildingInfo | null {
+  if (!anim.blocksGroup) return null;
+  const id = "custom_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+  const seed = Math.floor(Math.random() * 100);
+  const bInfo: BuildingInfo = {
+    id,
+    x,
+    z,
+    w,
+    d,
+    face: 0,
+    seed,
+  };
+  const grp = makeBuilding(bInfo, seed, rng(seed), false);
+  grp.userData.buildingId = id;
+  bInfo.group = grp;
+  anim.blocksGroup.add(grp);
+  anim.buildings.set(id, bInfo);
+  updateBuildingCollider(anim, bInfo);
+  saveCityBuildings(anim);
+  return bInfo;
+}
+
+export function resetCityBuildings(anim: CityAnim) {
+  localStorage.removeItem(STORAGE_KEY_BUILDINGS);
+  if (anim.blocksGroup) {
+    for (const b of anim.buildings.values()) {
+      if (b.group && b.group.parent) b.group.parent.remove(b.group);
+    }
+  }
+  anim.buildings.clear();
+  anim.colliders = anim.colliders.filter((c) => !c.id);
+  if (anim.blocksGroup) {
+    buildBlocks(anim.blocksGroup, rng(42), anim);
+  }
+}
+
 function buildBlocks(g: THREE.Group, rand: () => number, anim: CityAnim) {
+  anim.blocksGroup = g;
+  
+  // Check for saved custom city layout
+  const saved = loadSavedBuildings();
+  if (saved && Array.isArray(saved) && saved.length > 0) {
+    for (const b of saved) {
+      if (b.deleted) continue;
+      const bInfo: BuildingInfo = {
+        id: b.id,
+        x: b.x,
+        z: b.z,
+        w: b.w,
+        d: b.d,
+        face: b.face,
+        seed: b.seed,
+        flag: b.flag,
+      };
+      const grp = makeBuilding(bInfo, b.seed, rng(b.seed), b.flag);
+      grp.userData.buildingId = b.id;
+      bInfo.group = grp;
+      g.add(grp);
+      anim.buildings.set(b.id, bInfo);
+      updateBuildingCollider(anim, bInfo);
+    }
+    return;
+  }
+
   type Lot = { x: number; z: number; w: number; d: number; face: number };
   const lots: Lot[] = [];
 
@@ -682,25 +868,32 @@ function buildBlocks(g: THREE.Group, rand: () => number, anim: CityAnim) {
 
   for (let i = 0; i < lots.length; i++) {
     if (hitsRoad(lots[i]) || inA11P2(lots[i]) || inAda10(lots[i])) continue;
-    g.add(makeBuilding(lots[i], i, rand, i === flagIdx));
-    const isRot = Math.abs(Math.sin(lots[i].face)) > 0.5;
-    const bw = lots[i].w * 0.82;
-    const bd = lots[i].d * 0.78;
-    const effW = isRot ? bd : bw;
-    const effD = isRot ? bw : bd;
-    anim.colliders.push({
-      minX: lots[i].x - effW / 2,
-      maxX: lots[i].x + effW / 2,
-      minZ: lots[i].z - effD / 2,
-      maxZ: lots[i].z + effD / 2,
-    });
+    const id = "b_" + i;
+    const isFlag = i === flagIdx;
+    const bInfo: BuildingInfo = {
+      id,
+      x: lots[i].x,
+      z: lots[i].z,
+      w: lots[i].w,
+      d: lots[i].d,
+      face: lots[i].face,
+      seed: i,
+      flag: isFlag,
+    };
+    const grp = makeBuilding(bInfo, i, rand, isFlag);
+    grp.userData.buildingId = id;
+    bInfo.group = grp;
+    g.add(grp);
+    anim.buildings.set(id, bInfo);
+    updateBuildingCollider(anim, bInfo);
   }
 
   addPlotFence(g, A11P2);
 }
 
-function makeBuilding(lot: { x: number; z: number; w: number; d: number; face: number }, seed: number, rand: () => number, flag = false): THREE.Group {
+function makeBuilding(lot: { x: number; z: number; w: number; d: number; face: number; id?: string }, seed: number, rand: () => number, flag = false): THREE.Group {
   const g = new THREE.Group();
+  if (lot.id) g.userData.buildingId = lot.id;
   g.position.set(lot.x, 0, lot.z);
   g.rotation.y = lot.face;
 

@@ -30,6 +30,7 @@
       <button class="btn warn" id="btn-order" type="button">Malzeme</button>
       <button class="btn primary" id="btn-shop" type="button">Yükselt</button>
       <button class="btn" id="btn-office" type="button">Ofis</button>
+      <button class="btn" id="btn-editor" type="button" title="Şehir ve Bina Düzenleme">🏗️ İmar</button>
     </div>
 
     <div id="service-panel" class="panel">
@@ -125,6 +126,9 @@
       <button class="bnav-item" id="bnav-city" type="button">
         <span class="bnav-icon">🏙️</span>Keşfet
       </button>
+      <button class="bnav-item" id="bnav-editor" type="button">
+        <span class="bnav-icon">🏗️</span>İmar
+      </button>
       <button class="bnav-item" id="bnav-drive" type="button">
         <span class="bnav-icon">🚗</span>Sür
       </button>
@@ -132,6 +136,43 @@
         <span class="bnav-icon">⚽</span>Futbol
       </button>
     </nav>
+
+    <!-- Editor Control Panel -->
+    <div id="editor-panel" class="editor-panel" style="display: none;">
+      <div class="editor-head">
+        <div class="editor-title">🏗️ ŞEHİR İMAR & DÜZENLEME</div>
+        <button class="mclose" id="btn-close-editor" type="button">✕</button>
+      </div>
+      <div class="editor-body">
+        <div class="editor-status" id="editor-status">👆 Düzenlemek istediğiniz binaya tıklayın</div>
+        
+        <div class="editor-actions" id="editor-actions">
+          <div class="editor-row-label">KONUM TAŞI</div>
+          <div class="dpad-grid">
+            <div></div>
+            <button class="dpad-btn" id="btn-bldg-up" type="button" title="Yukarı Taşı (-Z)">▲</button>
+            <div></div>
+            <button class="dpad-btn" id="btn-bldg-left" type="button" title="Sola Taşı (-X)">◀</button>
+            <button class="dpad-btn rot-btn" id="btn-bldg-rot" type="button" title="90° Döndür">🔄</button>
+            <button class="dpad-btn" id="btn-bldg-right" type="button" title="Sağa Taşı (+X)">▶</button>
+            <div></div>
+            <button class="dpad-btn" id="btn-bldg-down" type="button" title="Aşağı Taşı (+Z)">▼</button>
+            <div></div>
+          </div>
+          
+          <div class="editor-btns-row">
+            <button class="btn danger full-btn" id="btn-bldg-delete" type="button">🗑️ Seçili Binayı Kaldır</button>
+          </div>
+        </div>
+
+        <div class="editor-divider"></div>
+
+        <div class="editor-global-row">
+          <button class="btn good flex-btn" id="btn-bldg-add" type="button">➕ Yeni Bina Ekle</button>
+          <button class="btn flex-btn" id="btn-city-reset" type="button" title="Şehri Orijinal Haline Sıfırla">🔄 Sıfırla</button>
+        </div>
+      </div>
+    </div>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

@@ -450,6 +450,99 @@ document.getElementById("bnav-football")?.addEventListener("click", () => {
   sfx.playClick();
 });
 
+/* ── City & Building Editor Handlers ── */
+
+const editorStatus = document.getElementById("editor-status");
+const editorActions = document.getElementById("editor-actions");
+
+function updateEditorUI(bldg: any | null) {
+  if (bldg) {
+    if (editorStatus) {
+      editorStatus.innerHTML = `🏢 <strong>Seçili Bina:</strong> ${bldg.id}<br><span style="font-size:10px;color:var(--ink);">Konum: (${Math.round(bldg.x)}, ${Math.round(bldg.z)}) · Boyut: ${Math.round(bldg.w)}x${Math.round(bldg.d)}</span>`;
+    }
+    if (editorActions) {
+      editorActions.style.opacity = "1";
+      editorActions.style.pointerEvents = "auto";
+    }
+  } else {
+    if (editorStatus) {
+      editorStatus.textContent = "👆 Düzenlemek istediğiniz binaya tıklayın";
+    }
+    if (editorActions) {
+      editorActions.style.opacity = "0.4";
+      editorActions.style.pointerEvents = "none";
+    }
+  }
+}
+
+scene.onBuildingSelect = (bldg) => {
+  updateEditorUI(bldg);
+};
+
+// Initial state
+updateEditorUI(null);
+
+document.getElementById("btn-editor")?.addEventListener("click", () => {
+  scene.toggleEditor();
+  toast(scene.editorMode ? "Şehir İmar Modu Açıldı! 🏗️" : "İmar Modu Kapatıldı");
+});
+
+document.getElementById("bnav-editor")?.addEventListener("click", () => {
+  if (scene.driveMode) scene.exitDrive?.();
+  if (scene.footballMode) scene.toggleFootballPublic?.();
+  setActiveNav("bnav-editor");
+  scene.toggleEditor(true);
+  toast("Şehir İmar Modu Açıldı! 🏗️");
+});
+
+document.getElementById("btn-close-editor")?.addEventListener("click", () => {
+  scene.toggleEditor(false);
+  setActiveNav("bnav-shop");
+});
+
+// D-pad movement buttons
+document.getElementById("btn-bldg-up")?.addEventListener("click", () => {
+  scene.moveSelectedBuilding(0, -2);
+});
+document.getElementById("btn-bldg-down")?.addEventListener("click", () => {
+  scene.moveSelectedBuilding(0, 2);
+});
+document.getElementById("btn-bldg-left")?.addEventListener("click", () => {
+  scene.moveSelectedBuilding(-2, 0);
+});
+document.getElementById("btn-bldg-right")?.addEventListener("click", () => {
+  scene.moveSelectedBuilding(2, 0);
+});
+document.getElementById("btn-bldg-rot")?.addEventListener("click", () => {
+  scene.rotateSelectedBuilding();
+});
+
+// Demolish / remove building
+document.getElementById("btn-bldg-delete")?.addEventListener("click", () => {
+  if (confirm("Bu binayı yıkmak ve kaldırmak istediğinize emin misiniz?")) {
+    scene.demolishSelectedBuilding();
+    toast("Bina başarıyla yıkıldı ve kaldırıldı! 💥", "good");
+  }
+});
+
+// Add new building
+document.getElementById("btn-bldg-add")?.addEventListener("click", () => {
+  scene.addingBuildingMode = true;
+  scene.clearBuildingSelection();
+  if (editorStatus) {
+    editorStatus.innerHTML = `➕ <strong style="color:var(--green-dark);">Yeni Bina Ekle:</strong><br>Haritada boş bir noktaya tıklayın!`;
+  }
+  toast("Yeni binayı koymak istediğin yere tıkla! 🏗️");
+});
+
+// Reset city layout
+document.getElementById("btn-city-reset")?.addEventListener("click", () => {
+  if (confirm("Tüm şehri ve binaları orijinal haline sıfırlamak istiyor musunuz?")) {
+    scene.resetCityLayout();
+    toast("Şehir planı orijinal haline getirildi! 🔄", "good");
+  }
+});
+
 hideBoot();
 openModal("modal-menu");
 paintAll(state, pickCustomer);

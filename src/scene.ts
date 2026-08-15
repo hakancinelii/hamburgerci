@@ -3,7 +3,19 @@ import { ING_MAP, type IngId } from "./data";
 import type { Customer, GameState } from "./state";
 import { getActive, moodOf } from "./state";
 import { buildKasabaTerrain, KASABA } from "./terrain";
-import { updateCity, makeCar, setHeadlights, type CityAnim, ROAD_BANDS } from "./city";
+import {
+  updateCity,
+  makeCar,
+  setHeadlights,
+  type CityAnim,
+  ROAD_BANDS,
+  removeBuildingById,
+  moveBuildingById,
+  rotateBuildingById,
+  addCustomBuilding,
+  resetCityBuildings,
+  type BuildingInfo,
+} from "./city";
 import * as sfx from "./audio";
 
 function makeLabelSprite(text: string): THREE.Sprite {
@@ -717,6 +729,105 @@ export class ShopScene {
 
   exitDrivePublic() {
     this.exitDrive();
+  }
+
+  editorMode = false;
+  selectedBuildingId: string | null = null;
+  selectionBox: THREE.BoxHelper | null = null;
+  addingBuildingMode = false;
+  onBuildingSelect: ((bldg: BuildingInfo | null) => void) | null = null;
+
+  toggleEditor(force?: boolean) {
+    this.editorMode = force !== undefined ? force : !this.editorMode;
+    if (!this.editorMode) {
+      this.clearBuildingSelection();
+      this.addingBuildingMode = false;
+    }
+    const panel = document.getElementById("editor-panel");
+    if (panel) panel.style.display = this.editorMode ? "block" : "none";
+    if (this.editorMode) {
+      if (this.driveMode) this.exitDrive();
+      if (this.footballMode) this.toggleFootball();
+      sfx.playClick();
+      this.camDist0 = 45;
+      this.camElevation = 0.55;
+    }
+    this.updateMobileControlsVisibility();
+  }
+
+  selectBuilding(id: string | null) {
+    this.selectedBuildingId = id;
+    if (this.selectionBox) {
+      this.scene.remove(this.selectionBox);
+      this.selectionBox.dispose();
+      this.selectionBox = null;
+    }
+    if (!id || !this.cityAnim) {
+      this.onBuildingSelect?.(null);
+      return;
+    }
+    const b = this.cityAnim.buildings.get(id);
+    if (b && b.group && !b.deleted) {
+      this.selectionBox = new THREE.BoxHelper(b.group, 0xffff00);
+      this.selectionBox.renderOrder = 999;
+      (this.selectionBox.material as THREE.Material).depthTest = false;
+      this.scene.add(this.selectionBox);
+      this.camTarget.set(b.x, 2, b.z);
+      this.onBuildingSelect?.(b);
+      sfx.playClick();
+    } else {
+      this.onBuildingSelect?.(null);
+    }
+  }
+
+  clearBuildingSelection() {
+    this.selectBuilding(null);
+  }
+
+  moveSelectedBuilding(dx: number, dz: number) {
+    if (!this.selectedBuildingId || !this.cityAnim) return;
+    const ok = moveBuildingById(this.cityAnim, this.selectedBuildingId, dx, dz);
+    if (ok && this.selectionBox && this.cityAnim.buildings.get(this.selectedBuildingId)?.group) {
+      this.selectionBox.update();
+      const b = this.cityAnim.buildings.get(this.selectedBuildingId);
+      if (b) this.camTarget.set(b.x, 2, b.z);
+      sfx.playClick();
+    }
+  }
+
+  rotateSelectedBuilding() {
+    if (!this.selectedBuildingId || !this.cityAnim) return;
+    const ok = rotateBuildingById(this.cityAnim, this.selectedBuildingId);
+    if (ok && this.selectionBox) {
+      this.selectionBox.update();
+      sfx.playClick();
+    }
+  }
+
+  demolishSelectedBuilding() {
+    if (!this.selectedBuildingId || !this.cityAnim) return;
+    const id = this.selectedBuildingId;
+    const ok = removeBuildingById(this.cityAnim, id);
+    if (ok) {
+      this.clearBuildingSelection();
+      sfx.playServe();
+    }
+  }
+
+  addNewBuildingAt(x: number, z: number) {
+    if (!this.cityAnim) return;
+    const b = addCustomBuilding(this.cityAnim, x, z);
+    if (b) {
+      this.selectBuilding(b.id);
+      sfx.playAdd();
+    }
+  }
+
+  resetCityLayout() {
+    if (!this.cityAnim) return;
+    resetCityBuildings(this.cityAnim);
+    this.clearBuildingSelection();
+    sfx.playServe();
   }
 
   private updateDrive(dt: number) {
@@ -3092,6 +3203,32 @@ this.steamParticles = new THREE.Points(geo, mat);
       if (obj?.userData.customerId !== undefined) {
         this.onCustomerClick(obj.userData.customerId as number);
         return;
+      }
+    }
+
+    // In editor mode, raycast buildings to select, or ground to add building
+    if (this.editorMode) {
+      if (this.cityAnim?.blocksGroup) {
+        const bHits = this.raycaster.intersectObjects(this.cityAnim.blocksGroup.children, true);
+        if (bHits.length) {
+          let obj: THREE.Object3D | null = bHits[0].object;
+          while (obj && !obj.userData.buildingId && obj.parent && obj.parent !== this.cityAnim.blocksGroup) {
+            obj = obj.parent;
+          }
+          if (obj?.userData.buildingId) {
+            this.selectBuilding(obj.userData.buildingId as string);
+            return;
+          }
+        }
+      }
+
+      if (this.addingBuildingMode) {
+        const pt = new THREE.Vector3();
+        if (this.raycaster.ray.intersectPlane(this.groundPlane, pt)) {
+          this.addNewBuildingAt(Math.round(pt.x), Math.round(pt.z));
+          this.addingBuildingMode = false;
+          return;
+        }
       }
     }
     // when the parcel overlay is on, a click selects the plot under the cursor
