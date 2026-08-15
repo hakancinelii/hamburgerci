@@ -298,25 +298,91 @@ function buildRoadGrid(g: THREE.Group) {
   const ns = NS_ROADS;
   const ew = EW_ROADS;
 
+  // 1. Draw solid asphalt at all intersection junctions
+  const drawnIntersections = new Set<string>();
   for (const r of ns) {
-    const len = r.z1 - r.z0;
-    const mid = (r.z0 + r.z1) / 2;
-    g.add(planeY(r.w, len, asphalt, r.x, 0.01, mid));
-    g.add(planeY(0.12, len, line, r.x - r.w * 0.42, 0.02, mid));
-    g.add(planeY(0.12, len, line, r.x + r.w * 0.42, 0.02, mid));
-    for (let z = r.z0 + 2; z < r.z1; z += 4.2) {
-      g.add(planeY(0.14, 1.7, line, r.x, 0.021, z));
+    for (const cross of ew) {
+      if (cross.x0 <= r.x && r.x <= cross.x1 && r.z0 <= cross.z && cross.z <= r.z1) {
+        const key = `${r.x},${cross.z}`;
+        if (!drawnIntersections.has(key)) {
+          drawnIntersections.add(key);
+          g.add(planeY(r.w, cross.w, asphalt, r.x, 0.012, cross.z));
+        }
+      }
     }
   }
 
+  // 2. Draw NS road segments between intersections (clean edge lines & center dashes)
+  for (const r of ns) {
+    const crossing = ew
+      .filter((cross) => cross.x0 <= r.x && r.x <= cross.x1 && r.z0 <= cross.z && cross.z <= r.z1)
+      .map((cross) => ({ min: cross.z - cross.w / 2, max: cross.z + cross.w / 2 }))
+      .sort((a, b) => a.min - b.min);
+
+    let curZ = r.z0;
+    for (const int of crossing) {
+      if (int.min > curZ + 0.5) {
+        const from = curZ;
+        const to = int.min;
+        const segLen = to - from;
+        const midZ = (from + to) / 2;
+        g.add(planeY(r.w, segLen, asphalt, r.x, 0.01, midZ));
+        g.add(planeY(0.12, segLen, line, r.x - r.w * 0.42, 0.02, midZ));
+        g.add(planeY(0.12, segLen, line, r.x + r.w * 0.42, 0.02, midZ));
+        for (let z = from + 1.8; z < to - 1.8; z += 4.2) {
+          g.add(planeY(0.14, 1.7, line, r.x, 0.021, z));
+        }
+      }
+      curZ = Math.max(curZ, int.max);
+    }
+    if (curZ < r.z1 - 0.5) {
+      const from = curZ;
+      const to = r.z1;
+      const segLen = to - from;
+      const midZ = (from + to) / 2;
+      g.add(planeY(r.w, segLen, asphalt, r.x, 0.01, midZ));
+      g.add(planeY(0.12, segLen, line, r.x - r.w * 0.42, 0.02, midZ));
+      g.add(planeY(0.12, segLen, line, r.x + r.w * 0.42, 0.02, midZ));
+      for (let z = from + 1.8; z < to - 1.8; z += 4.2) {
+        g.add(planeY(0.14, 1.7, line, r.x, 0.021, z));
+      }
+    }
+  }
+
+  // 3. Draw EW road segments between intersections (clean edge lines & center dashes)
   for (const r of ew) {
-    const len = r.x1 - r.x0;
-    const mid = (r.x0 + r.x1) / 2;
-    g.add(planeY(len, r.w, asphalt, mid, 0.015, r.z));
-    g.add(planeY(len, 0.12, line, mid, 0.027, r.z - r.w * 0.42));
-    g.add(planeY(len, 0.12, line, mid, 0.027, r.z + r.w * 0.42));
-    for (let x = r.x0 + 2; x < r.x1; x += 4.2) {
-      g.add(planeY(1.7, 0.14, line, x, 0.028, r.z));
+    const crossing = ns
+      .filter((cross) => cross.z0 <= r.z && r.z <= cross.z1 && r.x0 <= cross.x && cross.x <= r.x1)
+      .map((cross) => ({ min: cross.x - cross.w / 2, max: cross.x + cross.w / 2 }))
+      .sort((a, b) => a.min - b.min);
+
+    let curX = r.x0;
+    for (const int of crossing) {
+      if (int.min > curX + 0.5) {
+        const from = curX;
+        const to = int.min;
+        const segLen = to - from;
+        const midX = (from + to) / 2;
+        g.add(planeY(segLen, r.w, asphalt, midX, 0.01, r.z));
+        g.add(planeY(segLen, 0.12, line, midX, 0.02, r.z - r.w * 0.42));
+        g.add(planeY(segLen, 0.12, line, midX, 0.02, r.z + r.w * 0.42));
+        for (let x = from + 1.8; x < to - 1.8; x += 4.2) {
+          g.add(planeY(1.7, 0.14, line, x, 0.021, r.z));
+        }
+      }
+      curX = Math.max(curX, int.max);
+    }
+    if (curX < r.x1 - 0.5) {
+      const from = curX;
+      const to = r.x1;
+      const segLen = to - from;
+      const midX = (from + to) / 2;
+      g.add(planeY(segLen, r.w, asphalt, midX, 0.01, r.z));
+      g.add(planeY(segLen, 0.12, line, midX, 0.02, r.z - r.w * 0.42));
+      g.add(planeY(segLen, 0.12, line, midX, 0.02, r.z + r.w * 0.42));
+      for (let x = from + 1.8; x < to - 1.8; x += 4.2) {
+        g.add(planeY(1.7, 0.14, line, x, 0.021, r.z));
+      }
     }
   }
 }
