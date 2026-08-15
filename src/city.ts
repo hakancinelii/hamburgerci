@@ -171,9 +171,7 @@ export function buildCity(scene: THREE.Scene, parent: THREE.Group): CityAnim {
   buildPark(parent, rand);
   buildStreetFurniture(parent, rand);
   buildTrees(parent, rand);
-  placeParkedCars(parent, rand, anim);
   placeTraffic(parent, anim, rand);
-  placeParkers(parent, anim, rand);
   placePedestrians(parent, anim, rand);
   buildParkingLot(parent, anim);
   placeBus(parent, anim, rand);
@@ -218,8 +216,6 @@ for (const ns of NS_ROADS) {
     }
   }
 }
-const NS_LANE = 1.6;
-const EW_LANE = 2.3;
 function nearestOf(arr: number[], v: number): number {
   let best = arr[0];
   let bd = Infinity;
@@ -233,6 +229,24 @@ function nearestOf(arr: number[], v: number): number {
   return best;
 }
 
+function getRightLaneOffset(axis: "x" | "z", roadCoord: number, dir: number): number {
+  if (axis === "z") {
+    // NS road along Z axis (road center at x = roadCoord)
+    // dir > 0 (towards +Z / South) -> right lane is West (-X)
+    // dir < 0 (towards -Z / North) -> right lane is East (+X)
+    const r = NS_ROADS.find((rd) => Math.abs(rd.x - roadCoord) < 1.5);
+    const offset = r ? r.w * 0.25 : 1.5;
+    return roadCoord + (dir > 0 ? -offset : offset);
+  } else {
+    // EW road along X axis (road center at z = roadCoord)
+    // dir > 0 (towards +X / East) -> right lane is South (+Z)
+    // dir < 0 (towards -X / West) -> right lane is North (-Z)
+    const r = EW_ROADS.find((rd) => Math.abs(rd.z - roadCoord) < 1.5);
+    const offset = r ? r.w * 0.25 : 1.5;
+    return roadCoord + (dir > 0 ? offset : -offset);
+  }
+}
+
 // let some cars turn at intersections onto the perpendicular road
 function tryTurn(c: CityAnim["cars"][number]) {
   if (!c.canTurn || c.turnCd > 0) return;
@@ -240,34 +254,34 @@ function tryTurn(c: CityAnim["cars"][number]) {
   const TURN_CHANCE = 0.55;
   if (c.axis === "z") {
     const nsx = nearestOf(NS_X, c.root.position.x);
-    if (Math.abs(c.root.position.x - nsx) > 3) return;
+    if (Math.abs(c.root.position.x - nsx) > 3.5) return;
     const ewz = nearestOf(EW_Z, c.root.position.z);
     if (Math.abs(c.root.position.z - ewz) > TZ) return;
     if (!INTERSECTION_SET.has(nsx + "," + ewz)) return;
     if (Math.random() > TURN_CHANCE) return;
     const right = Math.random() < 0.5;
     const newDir = c.dir > 0 ? (right ? 1 : -1) : right ? -1 : 1;
-    const lane = EW_LANE * (newDir > 0 ? 1 : -1);
+    const lane = getRightLaneOffset("x", ewz, newDir);
     c.axis = "x";
     c.dir = newDir;
-    c.root.position.z = ewz + lane;
+    c.root.position.z = lane;
     const ew = EW_ROADS.find((r) => r.z === ewz)!;
     c.min = ew.x0 + 1.5;
     c.max = ew.x1 - 1.5;
     c.turnCd = 4;
   } else {
     const ewz = nearestOf(EW_Z, c.root.position.z);
-    if (Math.abs(c.root.position.z - ewz) > 3) return;
+    if (Math.abs(c.root.position.z - ewz) > 3.5) return;
     const nsx = nearestOf(NS_X, c.root.position.x);
     if (Math.abs(c.root.position.x - nsx) > TZ) return;
     if (!INTERSECTION_SET.has(nsx + "," + ewz)) return;
     if (Math.random() > TURN_CHANCE) return;
     const right = Math.random() < 0.5;
     const newDir = c.dir > 0 ? (right ? 1 : -1) : right ? -1 : 1;
-    const lane = NS_LANE * (newDir > 0 ? 1 : -1);
+    const lane = getRightLaneOffset("z", nsx, newDir);
     c.axis = "z";
     c.dir = newDir;
-    c.root.position.x = nsx + lane;
+    c.root.position.x = lane;
     const ns = NS_ROADS.find((r) => r.x === nsx)!;
     c.min = ns.z0 + 1.5;
     c.max = ns.z1 - 1.5;
@@ -621,11 +635,16 @@ function buildBlocks(g: THREE.Group, rand: () => number, anim: CityAnim) {
   for (let i = 0; i < lots.length; i++) {
     if (hitsRoad(lots[i]) || inA11P2(lots[i]) || inAda10(lots[i])) continue;
     g.add(makeBuilding(lots[i], i, rand, i === flagIdx));
+    const isRot = Math.abs(Math.sin(lots[i].face)) > 0.5;
+    const bw = lots[i].w * 0.82;
+    const bd = lots[i].d * 0.78;
+    const effW = isRot ? bd : bw;
+    const effD = isRot ? bw : bd;
     anim.colliders.push({
-      minX: lots[i].x - lots[i].w / 2 - 0.4,
-      maxX: lots[i].x + lots[i].w / 2 + 0.4,
-      minZ: lots[i].z - lots[i].d / 2 - 0.4,
-      maxZ: lots[i].z + lots[i].d / 2 + 0.4,
+      minX: lots[i].x - effW / 2,
+      maxX: lots[i].x + effW / 2,
+      minZ: lots[i].z - effD / 2,
+      maxZ: lots[i].z + effD / 2,
     });
   }
 
@@ -1181,7 +1200,7 @@ function makeBus(): THREE.Group {
 
 function placeBus(g: THREE.Group, anim: CityAnim, rand: () => number) {
   const bus = makeBus();
-  const lane = 14.0; // sits between the two EW car lanes (z=11.5 and z=16.3)
+  const lane = 15.6; // right lane on EW road z=14 (going East +X)
   const stopX = 10.5; // matches the bus stop sign
   bus.position.set(-120, 0, lane);
   g.add(bus);
@@ -1267,90 +1286,67 @@ function endBusStop(anim: CityAnim) {
   }
 }
 
-function placeParkedCars(g: THREE.Group, rand: () => number, anim: CityAnim) {
-  const spots: [number, number, number, number][] = [
-    [-20, 22.8, 0, 0],
-    [-7, 22.9, 0, 2],
-    [5, 22.7, 0, 0],
-    [14, 22.8, 0, 1],
-    [-22, 8, Math.PI / 2, 0],
-    [-22, 0, Math.PI / 2, 1],
-    [22, 8, -Math.PI / 2, 0],
-    [22, -1, -Math.PI / 2, 2],
-    [-8, -10.5, Math.PI, 0],
-    [8, -10.5, Math.PI, 1],
-  ];
-  for (let i = 0; i < 24; i++) {
-    const side = i % 2 === 0 ? -1 : 1;
-    spots.push([
-      side * (28 + (i % 3) * 14) * S * 0.35,
-      (-20 + Math.floor(i / 2) * 14) * S * 0.4,
-      side > 0 ? -Math.PI / 2 : Math.PI / 2,
-      Math.floor(rand() * 9),
-    ]);
-  }
-  for (const [x, z, ry, kind] of spots) {
-    const car = makeCar(CAR[Math.floor(rand() * CAR.length)], kind);
-    car.position.set(x, 0, z);
-    car.rotation.y = ry + (rand() - 0.5) * 0.08;
-    setHeadlights(car, false);
-    g.add(car);
-    anim.vehicles.push(car);
-  }
-}
+
 
 function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
+  // NS Main Road (x = -14)
   for (let i = 0; i < 12; i++) {
     const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 9));
-    const lane = i % 2 === 0 ? -1.6 : 1.6;
+    const dir = i % 2 === 0 ? 1 : -1;
+    const laneX = getRightLaneOffset("z", -14, dir);
     const z = -30 * S + i * 18 * S * 0.45 + rand() * 4;
-    car.position.set(-14 + lane, 0, z);
-    car.rotation.y = i % 2 === 0 ? -Math.PI / 2 : Math.PI / 2;
+    car.position.set(laneX, 0, z);
+    car.rotation.y = dir > 0 ? -Math.PI / 2 : Math.PI / 2;
     g.add(car);
     anim.vehicles.push(car);
     anim.cars.push({
       root: car,
       speed: 6 + rand() * 5,
       axis: "z",
-      dir: i % 2 === 0 ? 1 : -1,
+      dir,
       min: -48 * S,
       max: 70 * S,
       canTurn: i % 3 !== 1,
       turnCd: 0,
     });
   }
+  // EW Main Road (z = 14)
   for (let i = 0; i < 10; i++) {
     const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 9));
-    const lane = i % 2 === 0 ? 16.3 : 11.5;
+    const dir = i % 2 === 0 ? 1 : -1;
+    const laneZ = getRightLaneOffset("x", 14, dir);
     const x = -35 * S + i * 18 * S * 0.4 + rand() * 3;
-    car.position.set(x, 0, lane);
-    car.rotation.y = i % 2 === 0 ? 0 : Math.PI;
+    car.position.set(x, 0, laneZ);
+    car.rotation.y = dir > 0 ? 0 : Math.PI;
     g.add(car);
     anim.vehicles.push(car);
     anim.cars.push({
       root: car,
       speed: 6.5 + rand() * 4,
       axis: "x",
-      dir: i % 2 === 0 ? 1 : -1,
+      dir,
       min: -50 * S,
       max: 50 * S,
       canTurn: i % 3 !== 1,
       turnCd: 0,
     });
   }
+  // Outer NS Roads (x = -28*S and x = 28*S)
   for (let i = 0; i < 8; i++) {
     const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 9));
     const z = -20 * S + i * 16 * S * 0.5;
     const roadX = (i % 2 === 0 ? -28 : 28) * S;
-    car.position.set(roadX + (i % 2) * 1.4, 0, z);
-    car.rotation.y = i % 2 === 0 ? -Math.PI / 2 : Math.PI / 2;
+    const dir = i % 2 === 0 ? 1 : -1;
+    const laneX = getRightLaneOffset("z", roadX, dir);
+    car.position.set(laneX, 0, z);
+    car.rotation.y = dir > 0 ? -Math.PI / 2 : Math.PI / 2;
     g.add(car);
     anim.vehicles.push(car);
     anim.cars.push({
       root: car,
       speed: 5 + rand() * 3.5,
       axis: "z",
-      dir: i % 2 === 0 ? 1 : -1,
+      dir,
       min: -40 * S,
       max: 55 * S,
       canTurn: i % 3 !== 1,
@@ -1359,24 +1355,7 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
   }
 }
 
-function placeParkers(g: THREE.Group, anim: CityAnim, rand: () => number) {
-  const defs: Omit<Parker, "root" | "state" | "timer">[] = [
-    { axis: "z", dir: 1, min: -48 * S, max: 70 * S, speed: 7, laneA: -17.0, curbA: -19.2, along: -30 * S, parkTrigger: 22, hold: 5 + rand() * 4 },
-    { axis: "z", dir: -1, min: -48 * S, max: 70 * S, speed: 7, laneA: -11.0, curbA: -8.8, along: 40 * S, parkTrigger: -12, hold: 5 + rand() * 4 },
-    { axis: "x", dir: 1, min: -50 * S, max: 50 * S, speed: 7.5, laneA: 16.3, curbA: 18.8, along: -35 * S, parkTrigger: 22, hold: 5 + rand() * 4 },
-    { axis: "x", dir: -1, min: -50 * S, max: 50 * S, speed: 7.5, laneA: 11.5, curbA: 9.2, along: 35 * S, parkTrigger: -22, hold: 5 + rand() * 4 },
-  ];
-  for (const d of defs) {
-    const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 9));
-    const lat = d.laneA;
-    if (d.axis === "z") car.position.set(lat, 0, d.along);
-    else car.position.set(d.along, 0, lat);
-    car.rotation.y = d.axis === "z" ? (d.dir > 0 ? -Math.PI / 2 : Math.PI / 2) : (d.dir > 0 ? 0 : Math.PI);
-    g.add(car);
-    anim.vehicles.push(car);
-    anim.parkers.push({ ...d, root: car, state: "drive", timer: 0 });
-  }
-}
+
 
 function buildParkingLot(g: THREE.Group, anim: CityAnim) {
   // bigger parking lot on the empty green land to the right (east) of the shop

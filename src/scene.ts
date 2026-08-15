@@ -783,18 +783,18 @@ export class ShopScene {
     }
 
     // integrate with axis-separated collision so the car slides along walls / other cars
-    const r = 1.7;
+    const r = 0.65;
     const nx = car.position.x + this.vx * dt;
-    if (!this.hitsCollider(nx, car.position.z, r) && !this.hitsVehicle(nx, car.position.z, r)) car.position.x = nx;
-    else {
-      this.vx *= -0.2;
-      this.vz *= 0.4;
+    if (!this.hitsCollider(nx, car.position.z, r) && !this.hitsVehicle(nx, car.position.z, r)) {
+      car.position.x = nx;
+    } else {
+      this.vx *= -0.1;
     }
     const nz = car.position.z + this.vz * dt;
-    if (!this.hitsCollider(car.position.x, nz, r) && !this.hitsVehicle(car.position.x, nz, r)) car.position.z = nz;
-    else {
-      this.vz *= -0.2;
-      this.vx *= 0.4;
+    if (!this.hitsCollider(car.position.x, nz, r) && !this.hitsVehicle(car.position.x, nz, r)) {
+      car.position.z = nz;
+    } else {
+      this.vz *= -0.1;
     }
 
     car.position.x = THREE.MathUtils.clamp(car.position.x, -290, 290);
@@ -822,9 +822,9 @@ export class ShopScene {
   private hitsVehicle(x: number, z: number, r: number): boolean {
     const vs = this.cityAnim?.vehicles;
     if (!vs) return false;
-    const rr = (r + 1.9) * (r + 1.9);
+    const rr = (r + 0.65) * (r + 0.65);
     for (const v of vs) {
-      if (v === this.playerCar) continue;
+      if (v === this.playerCar || !v.visible) continue;
       const dx = x - v.position.x;
       const dz = z - v.position.z;
       if (dx * dx + dz * dz < rr) return true;
