@@ -575,6 +575,32 @@ function loop(time: number) {
     frame();
     lastRender = time;
   }
-  requestAnimationFrame(loop);
+requestAnimationFrame(loop);
+
+/* ── PWA: masaüstü/kısayol kurulumu için service worker + install düğmesi ── */
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  });
+}
+
+let deferredPrompt: any = null;
+const installBtn = document.getElementById("btn-install") as HTMLButtonElement | null;
+window.addEventListener("beforeinstallprompt", (e: any) => {
+  e.preventDefault();
+  deferredPrompt = e;
+  if (installBtn) installBtn.style.display = "block";
+});
+window.addEventListener("appinstalled", () => {
+  deferredPrompt = null;
+  if (installBtn) installBtn.style.display = "none";
+});
+installBtn?.addEventListener("click", async () => {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt();
+  await deferredPrompt.userChoice;
+  deferredPrompt = null;
+  if (installBtn) installBtn.style.display = "none";
+});
 }
 requestAnimationFrame(loop);
