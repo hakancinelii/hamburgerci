@@ -212,24 +212,90 @@ export function renderOfficeModal(s: GameState) {
 }
 
 export function renderDayEnd(s: GameState) {
-  $("dayend-title").textContent = s.phase === "gameover" ? "İflas!" : `Gün ${s.day} Bitti`;
+  $("dayend-title").textContent = s.phase === "gameover" ? "İflas!" : `Gün ${s.day} Tamamlandı! 🎉`;
   const body = $("dayend-body");
   if (s.phase === "gameover") {
     body.innerHTML = `
       <div class="day-big">😢</div>
-      <div class="day-line">İtibar çok düştü.</div>
-      <div class="day-sub">Skor: ${formatMoney(s.score)} · Gün ${s.day}</div>
+      <div class="day-line" style="font-weight:800;color:var(--red);">İtibar sıfırlandı, dükkân kapandı!</div>
+      <div class="dayend-stats">
+        <div class="dayend-stat">
+          <div class="stat-icon">📅</div>
+          <div class="stat-value">${s.day}</div>
+          <div class="stat-label">Ulaşılan Gün</div>
+        </div>
+        <div class="dayend-stat">
+          <div class="stat-icon">🏆</div>
+          <div class="stat-value">${formatMoney(s.score)}</div>
+          <div class="stat-label">Toplam Skor</div>
+        </div>
+      </div>
     `;
     $("btn-nextday").textContent = "Yeniden Başla";
   } else {
+    // Calculate performance grade
+    const accuracy = s.servedToday / Math.max(1, s.servedToday + s.wrongToday);
+    let grade = "B";
+    let gradeTitle = "İyi İş Çıkardın!";
+    if (accuracy >= 0.95 && s.servedToday >= s.questTarget) {
+      grade = "S";
+      gradeTitle = "Mükemmel Şef!";
+    } else if (accuracy >= 0.8) {
+      grade = "A";
+      gradeTitle = "Harika Performans!";
+    } else if (accuracy >= 0.6) {
+      grade = "B";
+      gradeTitle = "İyi İdare Ettin!";
+    } else {
+      grade = "C";
+      gradeTitle = "Daha İyisini Yapabilirsin!";
+    }
+
     body.innerHTML = `
-      <div class="day-big">${s.day}</div>
-      <div class="day-line">Servis: ${s.servedToday}/${s.questTarget}</div>
-      <div class="day-line">Ciro: ${formatMoney(s.revenueToday)} ₺ · Bahşiş: ${formatMoney(s.tipsToday)} ₺</div>
-      <div class="day-line">İtibar: ${s.rep.toFixed(1)}</div>
-      <div class="day-sub">Kasa: ${formatMoney(s.money)} ₺ · Skor: ${formatMoney(s.score)}</div>
+      <div class="dayend-grade">
+        <div class="grade-letter">${grade}</div>
+        <div class="grade-text">
+          <strong style="color:var(--ink);display:block;font-size:16px;">${gradeTitle}</strong>
+          <span>Hedef: ${s.servedToday}/${s.questTarget} servis</span>
+        </div>
+      </div>
+      <div class="dayend-stats">
+        <div class="dayend-stat highlight">
+          <div class="stat-icon">💰</div>
+          <div class="stat-value">+${formatMoney(s.revenueToday + s.tipsToday)} ₺</div>
+          <div class="stat-label">Günlük Kazanç</div>
+        </div>
+        <div class="dayend-stat">
+          <div class="stat-icon">🍔</div>
+          <div class="stat-value">${s.servedToday}</div>
+          <div class="stat-label">Servis Edilen</div>
+        </div>
+        <div class="dayend-stat">
+          <div class="stat-icon">⭐</div>
+          <div class="stat-value">${s.rep.toFixed(1)} / 5.0</div>
+          <div class="stat-label">Müşteri Memnuniyeti</div>
+        </div>
+        <div class="dayend-stat">
+          <div class="stat-icon">🔥</div>
+          <div class="stat-value">x${s.bestCombo || s.combo}</div>
+          <div class="stat-label">En Yüksek Kombo</div>
+        </div>
+      </div>
+      <button class="dayend-share" id="btn-dayend-share" type="button">📋 Skoru Paylaş</button>
     `;
-    $("btn-nextday").textContent = "Sonraki Gün";
+    $("btn-nextday").textContent = "Sonraki Güne Geç →";
+
+    // Bind share button
+    setTimeout(() => {
+      document.getElementById("btn-dayend-share")?.addEventListener("click", () => {
+        const text = `🍔 Hamburgerci'de Gün ${s.day}'i [Derece ${grade}] ile tamamladım! Ciro: ${formatMoney(s.revenueToday + s.tipsToday)}₺, Skor: ${formatMoney(s.score)}. Sen de oyna: https://hamburgerci-six.vercel.app`;
+        navigator.clipboard?.writeText(text).then(() => {
+          toast("Skor panoya kopyalandı! 📋", "good");
+        }).catch(() => {
+          toast("Skor kopyalanamadı", "bad");
+        });
+      });
+    }, 50);
   }
   openModal("modal-dayend");
 }

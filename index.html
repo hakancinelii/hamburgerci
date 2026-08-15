@@ -93,14 +93,45 @@
       <div class="modal slim menu">
         <div class="menu-hero">
           <div class="menu-bun"></div>
-          <h1>HAMBURGERCI</h1>
-          <p>Dükkanını aç, siparişleri zamanında hazırla, imparatorluğunu büyüt.</p>
+          <h1>HAMBURGERCİ</h1>
+          <p>Dükkânını aç, siparişleri zamanında hazırla, imparatorluğunu büyüt.</p>
+          <p style="font-size:11px;color:#aaa;margin-top:6px;">🚗 Araç sür · ⚽ Futbol oyna · 🏗️ Şehir keşfet</p>
         </div>
-        <div class="mfoot">
-          <button class="btn good big" id="btn-start" type="button">OYUNA BAŞLA</button>
+        <div class="mfoot" style="flex-direction:column;gap:8px;">
+          <button class="btn good big" id="btn-start" type="button">OYNA</button>
         </div>
       </div>
     </div>
+
+    <button class="sound-toggle" id="btn-sound" type="button" title="Ses Aç/Kapat">🔊</button>
+
+    <!-- Mobile controls -->
+    <div id="joystick-zone" style="display: none;">
+      <div id="joystick-base">
+        <div id="joystick-stick"></div>
+      </div>
+    </div>
+
+    <div id="mobile-action-buttons" style="display: none;">
+      <button class="btn primary" id="btn-mobile-action1" type="button">ELEM1</button>
+      <button class="btn good" id="btn-mobile-action2" type="button">ELEM2</button>
+    </div>
+
+    <!-- Bottom Navigation (Mobile) -->
+    <nav id="bottom-nav">
+      <button class="bnav-item active" id="bnav-shop" type="button">
+        <span class="bnav-icon">🍔</span>Dükkan
+      </button>
+      <button class="bnav-item" id="bnav-city" type="button">
+        <span class="bnav-icon">🏙️</span>Keşfet
+      </button>
+      <button class="bnav-item" id="bnav-drive" type="button">
+        <span class="bnav-icon">🚗</span>Sür
+      </button>
+      <button class="bnav-item" id="bnav-football" type="button">
+        <span class="bnav-icon">⚽</span>Futbol
+      </button>
+    </nav>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

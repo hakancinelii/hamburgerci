@@ -58,6 +58,9 @@ export interface GameState {
   nextCustomerId: number;
   clockAcc: number;
   daySeconds: number;
+  /* persistent stats */
+  totalServed: number;
+  totalRevenue: number;
 }
 
 function emptyStock(): Record<IngId, number> {
@@ -99,6 +102,8 @@ export function createState(): GameState {
     nextCustomerId: 1,
     clockAcc: 0,
     daySeconds: 0,
+    totalServed: 0,
+    totalRevenue: 0,
   };
 }
 
@@ -232,6 +237,8 @@ export function serve(s: GameState): ServeResult {
   s.revenueToday += c.price;
   s.tipsToday += tip;
   s.servedToday += 1;
+  s.totalServed += 1;
+  s.totalRevenue += total;
   s.combo += 1;
   s.bestCombo = Math.max(s.bestCombo, s.combo);
   s.rep = Math.min(5, +(s.rep + 0.05 + speed * 0.05).toFixed(2));
@@ -388,4 +395,88 @@ export function moodOf(c: Customer): "happy" | "ok" | "mad" {
   if (r > 0.55) return "happy";
   if (r > 0.25) return "ok";
   return "mad";
+}
+
+/* ── Save / Load ── */
+
+const SAVE_KEY = "hamburgerci_save";
+
+interface SaveData {
+  day: number;
+  money: number;
+  rep: number;
+  score: number;
+  bestCombo: number;
+  stock: Record<IngId, number>;
+  upgrades: Record<string, number>;
+  totalServed: number;
+  totalRevenue: number;
+  savedAt: number;
+}
+
+export function saveGame(s: GameState): void {
+  const data: SaveData = {
+    day: s.day,
+    money: s.money,
+    rep: s.rep,
+    score: s.score,
+    bestCombo: s.bestCombo,
+    stock: { ...s.stock },
+    upgrades: { ...s.upgrades },
+    totalServed: s.totalServed,
+    totalRevenue: s.totalRevenue,
+    savedAt: Date.now(),
+  };
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+  } catch {
+    /* storage full or unavailable */
+  }
+}
+
+export function loadGame(s: GameState): boolean {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return false;
+    const d: SaveData = JSON.parse(raw);
+    if (!d || typeof d.day !== "number") return false;
+    s.day = d.day;
+    s.money = d.money;
+    s.rep = d.rep ?? 3;
+    s.score = d.score ?? 0;
+    s.bestCombo = d.bestCombo ?? 0;
+    if (d.stock) {
+      for (const k of Object.keys(d.stock) as IngId[]) {
+        if (k in s.stock) s.stock[k] = d.stock[k];
+      }
+    }
+    if (d.upgrades) {
+      for (const k of Object.keys(d.upgrades)) {
+        s.upgrades[k] = d.upgrades[k];
+      }
+    }
+    s.totalServed = d.totalServed ?? 0;
+    s.totalRevenue = d.totalRevenue ?? 0;
+    s.questTarget = dayQuestTarget(s.day);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function hasSave(): boolean {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return false;
+    const d = JSON.parse(raw);
+    return d && typeof d.day === "number";
+  } catch {
+    return false;
+  }
+}
+
+export function deleteSave(): void {
+  try {
+    localStorage.removeItem(SAVE_KEY);
+  } catch { /* */ }
 }

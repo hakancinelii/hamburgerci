@@ -4,6 +4,7 @@ import type { Customer, GameState } from "./state";
 import { getActive, moodOf } from "./state";
 import { buildKasabaTerrain, KASABA } from "./terrain";
 import { updateCity, makeCar, setHeadlights, type CityAnim, ROAD_BANDS } from "./city";
+import * as sfx from "./audio";
 
 function makeLabelSprite(text: string): THREE.Sprite {
   const c = document.createElement("canvas");
@@ -252,6 +253,8 @@ export class ShopScene {
   ];
   // each custom plot is split by roads into numbered "parsels"
   private specialRects: { ada: number; parsel: number; x0: number; x1: number; z0: number; z1: number }[] = [];
+  joystickX = 0;
+  joystickY = 0;
 
   constructor(container: HTMLElement) {
     this.scene = new THREE.Scene();
@@ -313,6 +316,8 @@ export class ShopScene {
     this.setupAudio(container);
     this.setupFootball(container);
     this.setupPayment(container);
+    this.setupJoystick();
+    this.setupMobileActionButtons();
   }
 
   bindCameraControls() {
@@ -518,6 +523,110 @@ export class ShopScene {
     this.scene.add(group);
   }
 
+  private setupJoystick() {
+    const zone = document.getElementById("joystick-zone");
+    const stick = document.getElementById("joystick-stick");
+    if (!zone || !stick) return;
+
+    let startX = 0;
+    let startY = 0;
+    let maxDist = 40;
+
+    const onStart = (e: TouchEvent | PointerEvent) => {
+      const rect = zone.getBoundingClientRect();
+      startX = rect.left + rect.width / 2;
+      startY = rect.top + rect.height / 2;
+      onTouch(e);
+    };
+
+    const onTouch = (e: TouchEvent | PointerEvent) => {
+      const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
+      const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
+      let dx = clientX - startX;
+      let dy = clientY - startY;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxDist) {
+        dx = (dx / dist) * maxDist;
+        dy = (dy / dist) * maxDist;
+      }
+      stick.style.transform = `translate(${dx}px, ${dy}px)`;
+      this.joystickX = dx / maxDist;
+      this.joystickY = -dy / maxDist;
+    };
+
+    const onEnd = () => {
+      stick.style.transform = "translate(0px, 0px)";
+      this.joystickX = 0;
+      this.joystickY = 0;
+    };
+
+    zone.addEventListener("touchstart", (e) => { e.preventDefault(); onStart(e); }, { passive: false });
+    zone.addEventListener("touchmove", (e) => { e.preventDefault(); onTouch(e); }, { passive: false });
+    zone.addEventListener("touchend", (e) => { e.preventDefault(); onEnd(); });
+    zone.addEventListener("touchcancel", (e) => { e.preventDefault(); onEnd(); });
+  }
+
+  private setupMobileActionButtons() {
+    const btn1 = document.getElementById("btn-mobile-action1");
+    const btn2 = document.getElementById("btn-mobile-action2");
+    if (btn1) {
+      btn1.addEventListener("pointerdown", () => {
+        if (this.driveMode) this.keys.add(" ");
+        if (this.footballMode) {
+          this.doPass();
+          sfx.playPass();
+        }
+      });
+      btn1.addEventListener("pointerup", () => {
+        if (this.driveMode) this.keys.delete(" ");
+      });
+    }
+    if (btn2) {
+      btn2.addEventListener("pointerdown", () => {
+        if (this.footballMode && this.avatar) {
+          const fx = Math.cos(this.avatarHeading);
+          const fz = -Math.sin(this.avatarHeading);
+          this.ballVel.set(fx * 22, 0, fz * 22);
+          sfx.playKick();
+        }
+      });
+    }
+  }
+
+  private updateMobileControlsVisibility() {
+    const joystick = document.getElementById("joystick-zone");
+    const actBtns = document.getElementById("mobile-action-buttons");
+    const btn1 = document.getElementById("btn-mobile-action1");
+    const btn2 = document.getElementById("btn-mobile-action2");
+
+    const isMobile = window.innerWidth <= 768;
+
+    if ((this.driveMode || this.footballMode) && isMobile) {
+      if (joystick) joystick.style.display = "flex";
+      if (actBtns) actBtns.style.display = "flex";
+      
+      if (this.driveMode) {
+        if (btn1) {
+          btn1.style.display = "block";
+          btn1.textContent = "FREN";
+        }
+        if (btn2) btn2.style.display = "none";
+      } else if (this.footballMode) {
+        if (btn1) {
+          btn1.style.display = "block";
+          btn1.textContent = "PAS";
+        }
+        if (btn2) {
+          btn2.style.display = "block";
+          btn2.textContent = "ŞUT";
+        }
+      }
+    } else {
+      if (joystick) joystick.style.display = "none";
+      if (actBtns) actBtns.style.display = "none";
+    }
+  }
+
   // world-space reference: a grid (each cell = 5 units = S), origin + intersection axes,
   // and a live HUD showing the cursor's ground (X, Z) coordinates. Toggle with the "g" key.
   private setupCoords(container: HTMLElement) {
@@ -582,7 +691,7 @@ export class ShopScene {
     this.driveHud = hud;
   }
 
-  private toggleDrive() {
+  toggleDrive() {
     this.driveMode = !this.driveMode;
     if (this.driveHud) this.driveHud.style.display = this.driveMode ? "block" : "none";
     if (this.driveBtn) this.driveBtn.textContent = this.driveMode ? "Bırak (C)" : "Sür (C)";
@@ -591,13 +700,23 @@ export class ShopScene {
       this.vx = 0;
       this.vz = 0;
     }
+    this.updateMobileControlsVisibility();
   }
 
-  private exitDrive() {
+  toggleDrivePublic() {
+    this.toggleDrive();
+  }
+
+  exitDrive() {
     if (!this.driveMode) return;
     this.driveMode = false;
     if (this.driveHud) this.driveHud.style.display = "none";
     if (this.driveBtn) this.driveBtn.textContent = "Sür (C)";
+    this.updateMobileControlsVisibility();
+  }
+
+  exitDrivePublic() {
+    this.exitDrive();
   }
 
   private updateDrive(dt: number) {
@@ -610,10 +729,12 @@ export class ShopScene {
     let throttle = 0;
     if (this.keys.has("w") || this.keys.has("arrowup")) throttle += 1;
     if (this.keys.has("s") || this.keys.has("arrowdown")) throttle -= 1;
+    if (Math.abs(this.joystickY) > 0.15) throttle += this.joystickY;
 
     let targetSteer = 0;
     if (this.keys.has("a") || this.keys.has("arrowleft")) targetSteer += 1;
     if (this.keys.has("d") || this.keys.has("arrowright")) targetSteer -= 1;
+    if (Math.abs(this.joystickX) > 0.15) targetSteer -= this.joystickX;
     this.playerSteer += (targetSteer - this.playerSteer) * Math.min(1, dt * 6);
 
     const speed = Math.hypot(this.vx, this.vz);
@@ -890,6 +1011,7 @@ export class ShopScene {
     if (this.ball) this.ball.position.set(fc.x, 0.35, fc.z);
     this.ballVel.set(0, 0, 0);
     this.goalCd = 1.5;
+    sfx.playGoal();
   }
 
   // PAS: topu en yakın takım arkadaşına (mavi) veya bakılan yöne orta sertlikte gönderir
@@ -984,7 +1106,7 @@ export class ShopScene {
     return g;
   }
 
-  private toggleFootball() {
+  toggleFootball() {
     this.footballMode = !this.footballMode;
     if (this.footballMode && this.driveMode) this.exitDrive();
     if (this.footballMode && this.avatar) this.camTarget.set(this.avatar.position.x, 1.2, this.avatar.position.z);
@@ -998,6 +1120,11 @@ export class ShopScene {
       this.goalCd = 0;
       this.updateScoreboard();
     }
+    this.updateMobileControlsVisibility();
+  }
+
+  toggleFootballPublic() {
+    this.toggleFootball();
   }
 
   private setupPayment(container: HTMLElement) {
@@ -1091,9 +1218,11 @@ export class ShopScene {
     let inF = 0;
     if (this.keys.has("w") || this.keys.has("arrowup")) inF += 1;
     if (this.keys.has("s") || this.keys.has("arrowdown")) inF -= 1;
+    if (Math.abs(this.joystickY) > 0.15) inF += this.joystickY;
     let st = 0;
     if (this.keys.has("a") || this.keys.has("arrowleft")) st += 1;
     if (this.keys.has("d") || this.keys.has("arrowright")) st -= 1;
+    if (Math.abs(this.joystickX) > 0.15) st -= this.joystickX;
 
     this.avatarHeading += st * 2.8 * dt;
     const speed = 6;
@@ -1146,12 +1275,14 @@ export class ShopScene {
       // ŞUT: güçlü vuruş, bakılan yöne
       this.ballVel.set(fx * 22, 0, fz * 22);
       this.spaceWasDown = true;
+      sfx.playKick();
     }
     if (!this.keys.has(" ")) this.spaceWasDown = false;
 
     if (this.keys.has("e") && !this.passWasDown) {
       this.doPass();
       this.passWasDown = true;
+      sfx.playPass();
     }
     if (!this.keys.has("e")) this.passWasDown = false;
 
