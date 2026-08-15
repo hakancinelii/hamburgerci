@@ -519,10 +519,8 @@ document.getElementById("btn-bldg-rot")?.addEventListener("click", () => {
 
 // Demolish / remove building
 document.getElementById("btn-bldg-delete")?.addEventListener("click", () => {
-  if (confirm("Bu binayı yıkmak ve kaldırmak istediğinize emin misiniz?")) {
-    scene.demolishSelectedBuilding();
-    toast("Bina başarıyla yıkıldı ve kaldırıldı! 💥", "good");
-  }
+  scene.demolishSelectedBuilding();
+  toast("Bina başarıyla yıkıldı ve kaldırıldı! 💥", "good");
 });
 
 // Add new building
@@ -537,10 +535,8 @@ document.getElementById("btn-bldg-add")?.addEventListener("click", () => {
 
 // Reset city layout
 document.getElementById("btn-city-reset")?.addEventListener("click", () => {
-  if (confirm("Tüm şehri ve binaları orijinal haline sıfırlamak istiyor musunuz?")) {
-    scene.resetCityLayout();
-    toast("Şehir planı orijinal haline getirildi! 🔄", "good");
-  }
+  scene.resetCityLayout();
+  toast("Şehir planı orijinal haline getirildi! 🔄", "good");
 });
 
 hideBoot();
