@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 
 const rng = (seed: number) => {
   let s = seed >>> 0;
@@ -2883,7 +2884,10 @@ let carTemplate: THREE.Object3D | null = null;
 
 export function loadCarTemplate(): Promise<void> {
   return new Promise((resolve) => {
+    const draco = new DRACOLoader();
+    draco.setDecoderPath("/draco/");
     const loader = new GLTFLoader();
+    loader.setDRACOLoader(draco);
     loader.load(
       "/models/ferrari.glb",
       (gltf) => {
