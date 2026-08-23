@@ -2936,6 +2936,25 @@ function makeCarGLTF(color: number): THREE.Group {
         : (mesh.material as THREE.Material).clone();
     }
   });
+  // Remove the flat-gray "paint" from the original model so the car reads as a
+  // proper Ferrari: wheel rims/hubs/brakes -> silver metal, windows -> dark
+  // tinted glass. (The .glb file itself is untouched.)
+  m.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!(mesh as any).isMesh || !mesh.material) return;
+    const mat = mesh.material as THREE.MeshStandardMaterial;
+    if (mat.name === "metal_gray") {
+      mat.color.set(0xc9ccd1);
+      mat.metalness = 0.85;
+      mat.roughness = 0.35;
+    } else if (mat.name === "Glass_Gray") {
+      mat.color.set(0x0b0f16);
+      mat.metalness = 0.2;
+      mat.roughness = 0.06;
+      mat.transparent = true;
+      mat.opacity = 0.55;
+    }
+  });
   const body = m.getObjectByName("body");
   if (body) {
     const bm = (body as THREE.Mesh).material as THREE.MeshStandardMaterial;
