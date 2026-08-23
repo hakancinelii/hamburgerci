@@ -1,4 +1,8 @@
-const CACHE = "hburger-v1";
+// Sürüm adı değişince activate eski önbelleği siliyor; varlıklar (model,
+// doku) hash'siz yollarda durduğu ve cache-first sunulduğu için içerikleri
+// değiştiğinde bu sayıyı artırmak şart, yoksa mevcut oyuncular eski
+// dosyalarda kalır.
+const CACHE = "hburger-v2";
 
 self.addEventListener("install", (e) => {
   self.skipWaiting();
