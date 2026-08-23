@@ -5338,8 +5338,12 @@ function mergeStaticCity(parent: THREE.Group, anim: CityAnim) {
   if (merged.length) {
     const group = new THREE.Group();
     group.name = "static-city";
+    // Bu grup bir daha asla kıpırdamıyor: three.js'in her kare bütün alt ağacı
+    // gezip dünya matrislerini tazelemesine gerek yok.
     group.matrixAutoUpdate = false;
+    group.matrixWorldAutoUpdate = false;
     group.updateMatrix();
+    group.updateMatrixWorld(true);
     for (const mesh of merged) group.add(mesh);
     for (const child of consumed) parent.remove(child);
     parent.add(group);

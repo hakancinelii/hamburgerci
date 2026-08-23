@@ -4070,7 +4070,65 @@ this.steamParticles = new THREE.Points(geo, mat);
 
   render() {
     this.renderer.render(this.scene, this.camera);
+    this.adaptResolution();
     if (this.perfEl) this.updatePerfHud();
+  }
+
+  /* ── Uyarlanır çözünürlük ──
+     Geometri tarafında ne yapılırsa yapılsın, kare bütçesini asıl belirleyen
+     şey donanım: aynı sahne bir dizüstünün tümleşik kartında masaüstünün
+     dörtte biri hızda çizilebiliyor. Kareler uzamaya başlarsa çizim
+     çözünürlüğü sessizce düşüyor, rahatladığında geri yükseliyor. Böylece
+     akıcılık sabit kalıyor, bedeli keskinlikten ödeniyor.
+
+     Ölçüt kare süresinin ortalaması değil: ortalama, arada bir gelen uzun
+     kareleri gizler ve asıl rahatsız eden onlardır. */
+  private resScale = 1;
+  private resSamples: number[] = [];
+  private resLastChange = 0;
+  private resPrevFrame = 0;
+  private resFailedAt = Infinity; // bu ölçekte bir kez zorlandık, geri dönme
+  private readonly resCeiling = Math.min(window.devicePixelRatio, 1.25);
+
+  private adaptResolution() {
+    const now = performance.now();
+    const frameMs = now - this.resPrevFrame;
+    this.resPrevFrame = now;
+    // ilk kare ve sekme arka plandayken biriken sıçramalar ölçüme girmesin
+    if (frameMs <= 0 || frameMs > 100) return;
+
+    this.resSamples.push(frameMs);
+    if (this.resSamples.length < 60) return;
+
+    const sorted = [...this.resSamples].sort((a, b) => a - b);
+    const p50 = sorted[Math.floor(sorted.length * 0.5)];
+    const p90 = sorted[Math.floor(sorted.length * 0.9)];
+    this.resSamples.length = 0;
+
+    if (now - this.resLastChange < 1500) return; // sık sık ölçek değiştirip titretme
+
+    // Zorlanılan ölçek sonsuza kadar yasaklı kalmasın: yük geçiciyse (bir kerelik
+    // yükleme, arka planda bir sekme) yarım dakika sonra yeniden denenir.
+    if (now - this.resLastChange > 30000) this.resFailedAt = Infinity;
+
+    let next = this.resScale;
+    if (p90 > 20) {
+      // uzun kareler asıl rahatsız eden şey: onlar için tepe ölçüsüne bakılır
+      this.resFailedAt = this.resScale;
+      next = Math.max(0.6, this.resScale - 0.15);
+    } else if (p50 < 17.2 && this.resScale < 1) {
+      // Yükselme kararı tipik kareye bakar. Ekran senkronu kare süresini
+      // 16.7 ms'ye sabitlediği için eşik bunun hemen üstünde olmak zorunda;
+      // ayrıca tepe ölçüsüne bakılsaydı tek bir sıçrama yükselmeyi süresiz
+      // engeller, çözünürlük bir kez indikten sonra bir daha çıkmazdı.
+      const candidate = Math.min(1, this.resScale + 0.1);
+      if (candidate < this.resFailedAt) next = candidate;
+    }
+
+    if (next === this.resScale) return;
+    this.resScale = next;
+    this.resLastChange = now;
+    this.renderer.setPixelRatio(this.resCeiling * next);
   }
 
   /* ── Performans göstergesi (F3) ──
@@ -4089,6 +4147,7 @@ this.steamParticles = new THREE.Points(geo, mat);
       return;
     }
     const el = document.createElement("div");
+    el.id = "perf-hud";
     el.style.cssText =
       "position:fixed;left:8px;bottom:8px;z-index:9999;background:rgba(12,16,22,.82);" +
       "color:#9fe8b0;font:11px/1.5 ui-monospace,Menlo,monospace;padding:8px 10px;" +
@@ -4118,7 +4177,8 @@ this.steamParticles = new THREE.Points(geo, mat);
     this.perfEl!.textContent =
       `${fps.toFixed(0)} FPS   ort ${(elapsed / this.perfFrames).toFixed(1)} ms   en kötü ${this.perfWorst.toFixed(1)} ms\n` +
       `çizim çağrısı ${info.render.calls}   üçgen ${info.render.triangles.toLocaleString("tr-TR")}\n` +
-      `geometri ${mem.geometries}   doku ${mem.textures}   program ${info.programs?.length ?? 0}`;
+      `geometri ${mem.geometries}   doku ${mem.textures}   program ${info.programs?.length ?? 0}   ` +
+      `çözünürlük ×${this.resScale.toFixed(2)}`;
     this.perfFrames = 0;
     this.perfLast = now;
     this.perfWorst = 0;
