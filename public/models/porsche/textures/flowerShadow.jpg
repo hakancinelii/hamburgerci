@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Dyad Studios - 404</title>
+	<meta name="description" content="Dyad Studios - Marco Del Valle's portfolio of design and development">
+	<meta name="author" content="Marco Del Valle">
+
+	<meta property="og:title" content="Dyad Studios" />
+	<meta property="og:site_name" content="Dyad Studios" />
+	<meta property="og:image" content="//www.dyadstudios.com/img/shell/fb.jpg" />
+	<meta property="og:description" content="Marco Del Valle's portfolio of design and development" />
+	<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no,shrink-to-fit=no">
+
+	<meta name="twitter:card" content="summary_large_image">
+	<meta name="twitter:site" content="@marquizzo">
+	<meta name="twitter:title" content="Dyad Studios">
+	<meta name="twitter:description" content="Welcome to Dyad Studios: Marco Del Valle's portfolio site of front-end development, animation, and graphic design projects.">
+	<meta name="twitter:image" content="//www.dyadstudios.com/img/shell/fb.jpg">
+	<meta name="twitter:image:width" content="1200">
+	<meta name="twitter:image:height" content="630">
+
+	<link rel="apple-touch-icon" href="//www.dyadstudios.com/img/shell/appleIcon.png" />
+	<link rel="icon" type="image/png" href="//www.dyadstudios.com/img/shell/favicon.png" />
+	<link rel="stylesheet" href="//www.dyadstudios.com/css/main.css">
+</head>
+
+<body>
+<main>
+
+<div id="preload" class="hotspot">
+	<svg version="1.1" id="preSVG" width="120px" height="120px">
+		<polygon id="preBack" class="st0" points="60,115 11.5,87 11.5,33 60,5 108.5,33 108.5,87 "/>
+		<polygon id="preProg" class="st0" points="60,115 11.5,87 11.5,33 60,5 108.5,33 108.5,87 "/>
+		<path id="preL" class="preDyad" data-svg-origin="56 62" d="M45.5,48.3c-0.1,3.9,0.5,8.2,1.7,12.9c1.3,4.8,1.2,8.7-0.2,11.4c-1.1,2.1-3,3.5-5.7,4.2c-0.7,0.2-1.4,0.3-2.1,0.3c-2.1,0-4.2-0.8-6.1-2.3c-2-1.6-3.5-4-4.2-6.6c-1-3.9,0-7.2,1-9.3c1.4-2.9,3.8-5.4,6.7-6.8C39.4,50.6,42.4,49.4,45.5,48.3 M62.8,34.5c-11,3-21.2,5.3-30.1,9.9c-8.9,4.6-14.8,15.2-12,25.9c2.4,9.1,10.2,15.2,18.5,15.2c1.4,0,2.9-0.2,4.3-0.6c9.7-2.6,15.8-11.4,11.9-26.1C50.8,41.7,58.5,35.6,62.8,34.5L62.8,34.5z"/>
+		<path id="preR" class="preDyad" data-svg-origin="64 59" d="M80.8,43c2.1,0,4.2,0.8,6.1,2.3c2,1.6,3.5,4,4.2,6.6c1,3.9,0,7.2-1,9.3c-1.4,2.9-3.8,5.4-6.7,6.8c-2.8,1.5-5.8,2.7-8.9,3.8c0.1-3.9-0.5-8.2-1.7-12.9c-1.3-4.8-1.2-8.7,0.2-11.4c1.1-2.1,3-3.5,5.7-4.2C79.4,43.1,80.1,43,80.8,43C80.8,43,80.8,43,80.8,43 M80.8,34.4c-1.4,0-2.9,0.2-4.3,0.6c-9.7,2.6-15.8,11.4-11.9,26.1c4.6,17.2-3.1,23.3-7.3,24.4c11-3,21.2-5.3,30.1-9.9c8.9-4.6,14.8-15.2,12-25.9C96.8,40.6,89.1,34.4,80.8,34.4L80.8,34.4z"/>
+	</svg>
+	<div id="txt404">404 - Not Found</div>
+</div>
+
+</main>
+<script async src='https://www.google-analytics.com/analytics.js'></script>
+<script>
+	// Analytics
+	window.ga=window.ga||function(){(ga.q=ga.q||[]).push(arguments)};ga.l=+new Date;
+	ga('create', 'UA-8228392-1', 'auto');
+	ga('send', 'pageview');
+	var preload = document.getElementById("preload");
+	preload.addEventListener("mouseenter", function(){
+		document.getElementById("preL").style.fill = "#f90";
+		document.getElementById("preR").style.fill = "#0ae";
+	});
+	preload.addEventListener("mouseleave", function(){
+		document.getElementById("preL").style.fill = "#fff";
+		document.getElementById("preR").style.fill = "#fff";
+	});
+	preload.addEventListener("click", function(){
+		window.location = "http://www.dyadstudios.com";
+	});
+</script>
+
+</body>
+</html>

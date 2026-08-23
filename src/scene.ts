@@ -6,7 +6,6 @@ import { buildKasabaTerrain, KASABA } from "./terrain";
 import {
   updateCity,
   makeCar,
-  loadCarTemplate,
   setHeadlights,
   type CityAnim,
   ROAD_BANDS,
@@ -23,6 +22,7 @@ import {
   setCityNightMode,
 } from "./city";
 import * as sfx from "./audio";
+import { loadPorscheTemplate, makePorscheCar, getPorscheTemplate } from "./porsche";
 
 function makeLabelSprite(text: string): THREE.Sprite {
   const c = document.createElement("canvas");
@@ -316,9 +316,12 @@ export class ShopScene {
     this.renderer.toneMappingExposure = 1.05;
     container.appendChild(this.renderer.domElement);
 
-    // Preload the GLTF car model, then build the world.
-    // If loading fails, buildWorld still runs and cars fall back to box models.
-    loadCarTemplate().finally(() => this.buildWorld());
+    // Preload the Porsche model, then build the world and the player car.
+    // If loading fails, buildWorld/setupDrive still run (fallback to box car).
+    loadPorscheTemplate().finally(() => {
+      this.buildWorld();
+      this.setupDrive(container);
+    });
     this.burgerRoot.position.set(0.15, 1.28, 0.15);
     this.scene.add(this.burgerRoot);
 
@@ -353,7 +356,6 @@ export class ShopScene {
     window.addEventListener("keyup", (e) => this.keys.delete(e.key.toLowerCase()));
     this.setupCoords(container);
     this.setupParcels(container);
-    this.setupDrive(container);
     this.setupAudio(container);
     this.setupFootball(container);
     this.setupPayment(container);
@@ -706,7 +708,7 @@ export class ShopScene {
   }
 
   private setupDrive(container: HTMLElement) {
-    const pc = makeCar(0xc0392b, 0, true);
+    const pc = getPorscheTemplate() ? makePorscheCar() : makeCar(0xc0392b, 0);
     pc.position.set(0, 0, 14);
     this.playerHeading = 0;
     pc.rotation.y = 0;
