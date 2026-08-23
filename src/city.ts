@@ -2937,62 +2937,162 @@ function buildTrees(g: THREE.Group, rand: () => number) {
    Loaded once; makeCar() clones it so all traffic/park/gas cars are the
    detailed model. The player car is the Porsche (see porsche.ts). */
 let carTemplate: THREE.Object3D | null = null;
+let carTemplateFar: THREE.Mesh | null = null;
 // Target body length for detailed car models (50% larger than the ~2.6 base).
 const CAR_MODEL_LEN = 3.9;
 
-export function loadCarTemplate(): Promise<void> {
+/** Ferrari şablonunu çizim çağrısı başına sıkıştırır: aynı materyali kullanan
+ *  parçalar tek geometride birleşir, 39 parça 13 civarına iner. Ön tekerlekler
+ *  dışarıda kalır — benzin istasyonundaki araçlarda tek tek döndürülüyorlar —
+ *  ama onlar da kendi içlerinde katlanır. */
+function condenseCar(src: THREE.Object3D): THREE.Group {
+  const out = new THREE.Group();
+  src.updateMatrixWorld(true);
+  const toLocal = new THREE.Matrix4().copy(src.matrixWorld).invert();
+  const keep = new Set(["wheel_fl", "wheel_fr"]);
+  const buckets = new Map<string, MergeBucket>();
+
+  const visit = (o: THREE.Object3D) => {
+    if (keep.has(o.name)) {
+      // dönen parça: yerinde tut, şablonun yerel uzayına taşı
+      const clone = o.clone(true);
+      clone.applyMatrix4(new THREE.Matrix4().multiplyMatrices(toLocal, o.matrixWorld));
+      foldGroup(clone, new Set());
+      out.add(clone);
+      return;
+    }
+    const mesh = o as THREE.Mesh;
+    if (mesh.isMesh && !Array.isArray(mesh.material)) {
+      const material = mesh.material as THREE.Material;
+      let bucket = buckets.get(material.uuid);
+      if (!bucket) {
+        bucket = { material, cast: mesh.castShadow, receive: mesh.receiveShadow, geoms: [] };
+        buckets.set(material.uuid, bucket);
+      }
+      bucket.geoms.push(
+        mesh.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(toLocal, mesh.matrixWorld)),
+      );
+    }
+    for (const child of o.children) visit(child);
+  };
+  for (const child of src.children) visit(child);
+
+  // Birleşmiş meshlere materyalinin işaretlediği adı ver: gövde rengi ve far
+  // parlaklığı çalışma zamanında bu adlarla aranıyor.
+  const NAME_BY_MATERIAL: Record<string, string> = {
+    Body_Color: "body",
+    Projector_Glass: "lights",
+    Turn_Signal_LED: "leds",
+  };
+  for (const bucket of buckets.values()) {
+    const geometry = bucket.geoms.length === 1 ? bucket.geoms[0] : mergeGeometries(bucket.geoms, false);
+    if (!geometry) continue;
+    if (bucket.geoms.length > 1) for (const g of bucket.geoms) g.dispose();
+    const mesh = new THREE.Mesh(geometry, bucket.material);
+    mesh.name = NAME_BY_MATERIAL[bucket.material.name] ?? bucket.material.name;
+    out.add(mesh);
+  }
+  return out;
+}
+
+/** Uzak kademe: bütün gövde tek geometri, tek materyal. Araç ekranda birkaç
+ *  piksel kapladığı için parça ayrımının hiçbir karşılığı yok; buna karşılık
+ *  araç başına tek çizim çağrısına iniyor. */
+function condenseCarFar(src: THREE.Object3D): THREE.Mesh | null {
+  src.updateMatrixWorld(true);
+  const toLocal = new THREE.Matrix4().copy(src.matrixWorld).invert();
+  const geoms: THREE.BufferGeometry[] = [];
+  let paint: THREE.Material | null = null;
+  src.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+    const material = mesh.material as THREE.Material;
+    if (material.name === "Body_Color") paint = material;
+    geoms.push(
+      mesh.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(toLocal, mesh.matrixWorld)),
+    );
+  });
+  if (!geoms.length) return null;
+  const geometry = geoms.length === 1 ? geoms[0] : mergeGeometries(geoms, false);
+  if (!geometry) return null;
+  if (geoms.length > 1) for (const g of geoms) g.dispose();
+  const mesh = new THREE.Mesh(geometry, paint ?? new THREE.MeshStandardMaterial({ color: 0x9e9e9e, roughness: 0.4 }));
+  mesh.name = "body";
+  return mesh;
+}
+
+/** Şablonu sahnedeki ölçüye ve yönüne oturtur. */
+function orientCarTemplate(src: THREE.Object3D) {
+  // modeli ileri yönü (ön tekerlekler) +X'e bakacak şekilde çevir
+  const fl = src.getObjectByName("wheel_fl");
+  const fr = src.getObjectByName("wheel_fr");
+  if (fl && fr) {
+    const fx = (fl.position.x + fr.position.x) / 2;
+    const fz = (fl.position.z + fr.position.z) / 2;
+    src.rotation.y = Math.atan2(fz, fx);
+  }
+  src.updateMatrixWorld(true);
+  const size = new THREE.Vector3();
+  new THREE.Box3().setFromObject(src).getSize(size);
+  const longest = Math.max(size.x, size.y, size.z) || 1;
+  src.scale.setScalar(CAR_MODEL_LEN / longest);
+  src.position.y -= new THREE.Box3().setFromObject(src).min.y; // yere otursun
+  src.updateMatrixWorld(true);
+}
+
+/** Modelin düz gri boyasını düzeltir: jant/göbek/fren -> gümüş metal,
+ *  camlar -> koyu tonlu cam. Klonlar bu materyalleri paylaşır, bu yüzden
+ *  düzeltme araç başına değil şablon üzerinde bir kez yapılır.
+ *  (.glb dosyasının kendisine dokunulmuyor.) */
+function repaintCarTemplate(src: THREE.Object3D) {
+  src.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.material || Array.isArray(mesh.material)) return;
+    const mat = mesh.material as THREE.MeshStandardMaterial;
+    if (mat.name === "metal_gray") {
+      mat.color.set(0xc9ccd1);
+      mat.metalness = 0.85;
+      mat.roughness = 0.35;
+    } else if (mat.name === "Glass_Gray") {
+      mat.color.set(0x0b0f16);
+      mat.metalness = 0.2;
+      mat.roughness = 0.06;
+      mat.transparent = true;
+      mat.opacity = 0.55;
+    }
+  });
+}
+
+function loadGLB(url: string): Promise<THREE.Object3D | null> {
   return new Promise((resolve) => {
     const draco = new DRACOLoader();
     draco.setDecoderPath("/draco/");
     const loader = new GLTFLoader();
     loader.setDRACOLoader(draco);
     loader.load(
-      "/models/ferrari.glb",
-      (gltf) => {
-        const src = gltf.scene;
-        // orient the model so its forward (front wheels) points to +X
-        const fl = src.getObjectByName("wheel_fl");
-        const fr = src.getObjectByName("wheel_fr");
-        if (fl && fr) {
-          const fx = (fl.position.x + fr.position.x) / 2;
-          const fz = (fl.position.z + fr.position.z) / 2;
-          src.rotation.y = Math.atan2(fz, fx);
-        }
-        src.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(src);
-        const size = new THREE.Vector3();
-        box.getSize(size);
-        const longest = Math.max(size.x, size.y, size.z) || 1;
-        src.scale.setScalar(CAR_MODEL_LEN / longest);
-        const box2 = new THREE.Box3().setFromObject(src);
-        src.position.y -= box2.min.y; // sit on the ground
-        // Modelin düz gri boyasını bir kez şablon üzerinde düzelt: jant/göbek/
-        // fren -> gümüş metal, camlar -> koyu tonlu cam. Klonlar bu materyalleri
-        // paylaştığı için düzeltmenin araç başına tekrarlanması gerekmiyor.
-        // (.glb dosyasının kendisine dokunulmuyor.)
-        src.traverse((o) => {
-          const mesh = o as THREE.Mesh;
-          if (!(mesh as any).isMesh || !mesh.material) return;
-          const mat = mesh.material as THREE.MeshStandardMaterial;
-          if (mat.name === "metal_gray") {
-            mat.color.set(0xc9ccd1);
-            mat.metalness = 0.85;
-            mat.roughness = 0.35;
-          } else if (mat.name === "Glass_Gray") {
-            mat.color.set(0x0b0f16);
-            mat.metalness = 0.2;
-            mat.roughness = 0.06;
-            mat.transparent = true;
-            mat.opacity = 0.55;
-          }
-        });
-        carTemplate = src;
-        resolve();
-      },
+      url,
+      (gltf) => resolve(gltf.scene),
       undefined,
-      () => resolve(), // on error: fallback to box cars
+      () => resolve(null), // yüklenemezse kutu araçlara düşülür
     );
   });
+}
+
+export async function loadCarTemplate(): Promise<void> {
+  const [near, far] = await Promise.all([
+    loadGLB("/models/ferrari.glb"),
+    loadGLB("/models/ferrari_far.glb"),
+  ]);
+  if (near) {
+    orientCarTemplate(near);
+    repaintCarTemplate(near);
+    carTemplate = condenseCar(near);
+  }
+  if (far) {
+    orientCarTemplate(far);
+    repaintCarTemplate(far);
+    carTemplateFar = condenseCarFar(far);
+  }
 }
 
 export function getCarTemplate(): THREE.Object3D | null {
@@ -3012,24 +3112,48 @@ function bodyMaterial(base: THREE.MeshStandardMaterial, color: number): THREE.Me
   return m;
 }
 
+/* ── Araç mesafe kademeleri ──
+   Trafikteki 30 aracın hepsi tam ayrıntıyla çizildiğinde tek başına 1170 çizim
+   çağrısı ediyordu. Oysa çoğu her an ekranın uzağında, birkaç piksellik bir
+   leke halinde. Üç kademe var:
+
+     0–48 birim   tam model (birleştirilmiş, ~13 çizim)
+     48–150       tek geometri, tek materyal (1 çizim)
+     150+         hiç çizilmiyor — sis zaten o mesafede aracı yutuyor
+
+   Kademeyi three.js kameraya göre kendisi seçiyor. */
+const CAR_LOD_NEAR = 48;
+const CAR_LOD_FAR = 150;
+
 function makeCarGLTF(color: number): THREE.Group {
   const g = new THREE.Group();
+  const lod = new THREE.LOD();
+
   // clone(true) geometriyi ve materyalleri paylaşır. Araca özel olması gereken
   // yalnızca ikisi var: gövde boyası (renk) ve far (tek tek yakılıp söndürülür).
-  // Kalan 15 materyal şablondan paylaşıldığı için araç başına 17 klon yerine
-  // 2 materyal düşüyor — yoksa 30 araç 510 ayrı materyal üretiyordu.
-  const m = (carTemplate as THREE.Object3D).clone(true);
-
-  const body = m.getObjectByName("body") as THREE.Mesh | undefined;
+  // Kalan materyaller şablondan paylaşılıyor; yoksa 30 araç 510 ayrı materyal
+  // üretiyordu ve hiçbiri batch edilemiyordu.
+  const near = (carTemplate as THREE.Object3D).clone(true);
+  const body = near.getObjectByName("body") as THREE.Mesh | undefined;
   if (body) {
     const bm = body.material as THREE.MeshStandardMaterial;
     if (bm && bm.color) body.material = bodyMaterial(bm, color);
   }
-  g.add(m);
+  lod.addLevel(near, 0);
+
+  if (carTemplateFar) {
+    const far = carTemplateFar.clone();
+    const fm = far.material as THREE.MeshStandardMaterial;
+    if (fm && fm.color) far.material = bodyMaterial(fm, color);
+    lod.addLevel(far, CAR_LOD_NEAR);
+  }
+  lod.addLevel(new THREE.Object3D(), CAR_LOD_FAR); // uzak: boş seviye = çizilmez
+
+  g.add(lod);
 
   const fw: THREE.Object3D[] = [];
-  const fl = m.getObjectByName("wheel_fl");
-  const fr = m.getObjectByName("wheel_fr");
+  const fl = near.getObjectByName("wheel_fl");
+  const fr = near.getObjectByName("wheel_fr");
   if (fl) fw.push(fl);
   if (fr) fw.push(fr);
   g.userData.frontWheels = fw;
@@ -3037,7 +3161,7 @@ function makeCarGLTF(color: number): THREE.Group {
   // night-mode headlights use the model's own light material (no extra meshes).
   // Bu tek materyal araç başına klonlanır: farlar tek tek yakılıp söndürülüyor
   // (park eden araç farını kapatır), paylaşılsa hepsi birlikte yanardı.
-  const head = m.getObjectByName("lights") || m.getObjectByName("leds");
+  const head = near.getObjectByName("lights") || near.getObjectByName("leds");
   const hm = head && ((head as THREE.Mesh).material as THREE.MeshStandardMaterial);
   if (head && hm && (hm as any).isMeshStandardMaterial) {
     const own = hm.clone();
@@ -3898,6 +4022,11 @@ function buildParkingLot(g: THREE.Group, anim: CityAnim) {
   anim.parkingSpots = spots;
 }
 
+// Yaya mesafe kademeleri: bu uzaklıktan sonra üç kutuluk siluete, sonra da
+// tamamen görünmezliğe düşer.
+const PED_LOD_FAR = 40;
+const PED_LOD_HIDE = 110;
+
 function makePedestrian(seed: number, rand: () => number): THREE.Group {
   const g = new THREE.Group();
   const skins = [0xf3c59a, 0xe0ac69, 0xc68642, 0x8d5524, 0xffd8b8, 0xd4a574];
@@ -4117,6 +4246,33 @@ function makePedestrian(seed: number, rand: () => number): THREE.Group {
   g.add(sh);
 
   g.scale.setScalar(1.05);
+
+  // Yürüyüş animasyonu yalnızca kol ve bacakları döndürüyor; gövde, kafa, yüz
+  // ve kıyafet detayları hiç kıpırdamıyor. Bunları materyal bazında katlayınca
+  // yaya başına kırk küsur çizim çağrısı yirmi beşe iniyor.
+  const limbs = [legL, legR, armL, armR];
+  for (const limb of limbs) foldGroup(limb, new Set()); // uzuvların içi de katlanır
+  foldGroup(g, new Set(), new Set(limbs)); // ama uzuvların kendisi dönmeye devam eder
+
+  /* Yirmi beş bile çok: kaldırımda 28 yaya var ve çoğu her an ekranın uzağında.
+     Göz bebeği, kaş, gülümseme, kulak gibi parçalar birkaç metre öteden zaten
+     okunmuyor. Uzak kademe üç kutuya iniyor — ten, gömlek, pantolon — 110
+     birimden sonra da hiç çizilmiyor. */
+  const detailed = new THREE.Group();
+  for (const child of [...g.children]) detailed.add(child);
+
+  const far = new THREE.Group();
+  far.add(box(0.34, 0.52, 0.2, shirtM, 0, 1.2, 0));
+  const farHead = new THREE.Mesh(sphereGeo(0.19, 8, 6), skinM);
+  farHead.position.y = 1.72;
+  far.add(farHead);
+  far.add(box(0.3, 0.78, 0.18, pantsM, 0, 0.45, 0));
+
+  const lod = new THREE.LOD();
+  lod.addLevel(detailed, 0);
+  lod.addLevel(far, PED_LOD_FAR);
+  lod.addLevel(new THREE.Object3D(), PED_LOD_HIDE);
+  g.add(lod);
   return g;
 }
 
@@ -5051,10 +5207,19 @@ interface MergeBucket {
 
 /** Alt ağacında ışık, örneklenmiş mesh, çok materyalli mesh ya da çalışma
  *  zamanında tek tek aranan bir işaret (pompa kimliği gibi) varsa katlanamaz. */
-function foldable(root: THREE.Object3D, blockedMaterials: Set<THREE.Material>): boolean {
+function foldable(
+  root: THREE.Object3D,
+  blockedMaterials: Set<THREE.Material>,
+  keep?: Set<THREE.Object3D>,
+): boolean {
+  if (keep?.has(root)) return false;
   let ok = true;
   root.traverse((o) => {
     if (!ok) return;
+    if (keep?.has(o)) {
+      ok = false;
+      return;
+    }
     if ((o as unknown as THREE.Light).isLight || (o as THREE.InstancedMesh).isInstancedMesh) {
       ok = false;
       return;
@@ -5113,14 +5278,18 @@ function flushBuckets(buckets: Map<string, MergeBucket>): THREE.Mesh[] {
 
 /** Bir grubun içindeki hareketsiz parçaları grubun yerel uzayında katlar.
  *  Grup taşınmaya, döndürülmeye ve silinmeye devam edebilir. */
-function foldGroup(group: THREE.Object3D, blockedMaterials: Set<THREE.Material>) {
+function foldGroup(
+  group: THREE.Object3D,
+  blockedMaterials: Set<THREE.Material>,
+  keep?: Set<THREE.Object3D>,
+) {
   group.updateMatrixWorld(true);
   const toLocal = new THREE.Matrix4().copy(group.matrixWorld).invert();
   const buckets = new Map<string, MergeBucket>();
   const consumed: THREE.Object3D[] = [];
 
   for (const child of [...group.children]) {
-    if (!foldable(child, blockedMaterials)) continue;
+    if (!foldable(child, blockedMaterials, keep)) continue;
     if (collectMeshes(buckets, child, toLocal)) consumed.push(child);
   }
   if (consumed.length < 2) return; // tek parçayı katlamanın kazancı yok
