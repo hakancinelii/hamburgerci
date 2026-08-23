@@ -11,6 +11,8 @@
   --green-dark: #1d7c45;
   --orange: #e8862e;
   --orange-dark: #bd6a1e;
+  --blue: #2f7fd1;
+  --blue-dark: #225f9e;
   --r-sm: 10px;
   --r-md: 13px;
   --r-lg: 17px;
@@ -84,6 +86,7 @@ html, body {
 .btn:disabled { opacity: .45; cursor: default; }
 .btn.primary { background: var(--red); border-color: var(--red-dark); color: #fff; }
 .btn.good { background: var(--green); border-color: var(--green-dark); color: #fff; }
+.btn.guest { background: var(--blue); border-color: var(--blue-dark); color: #fff; }
 .btn.warn { background: var(--orange); border-color: var(--orange-dark); color: #fff; }
 .btn.danger { background: var(--red); border-color: var(--red-dark); color: #fff; }
 .btn.big { padding: 14px 28px; font-size: 18px; width: 100%; }
