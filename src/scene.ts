@@ -356,6 +356,10 @@ export class ShopScene {
       if (k === "b" && !e.repeat) this.togglePayment();
       if (k === "n" && !e.repeat) this.toggleNight();
       if (k === "escape") this.exitDrive();
+      if (e.key === "F3" && !e.repeat) {
+        e.preventDefault();
+        this.togglePerfHud();
+      }
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.key.toLowerCase()));
     this.setupCoords(container);
@@ -4036,6 +4040,58 @@ this.steamParticles = new THREE.Points(geo, mat);
 
   render() {
     this.renderer.render(this.scene, this.camera);
+    if (this.perfEl) this.updatePerfHud();
+  }
+
+  /* ── Performans göstergesi (F3) ──
+     Kare süresi ve çizim çağrısı olmadan optimizasyonun işe yarayıp
+     yaramadığı tahminden ibaret kalıyor. Varsayılan kapalı. */
+  private perfEl: HTMLDivElement | null = null;
+  private perfFrames = 0;
+  private perfLast = 0;
+  private perfWorst = 0;
+  private perfPrevFrame = 0;
+
+  togglePerfHud() {
+    if (this.perfEl) {
+      this.perfEl.remove();
+      this.perfEl = null;
+      return;
+    }
+    const el = document.createElement("div");
+    el.style.cssText =
+      "position:fixed;left:8px;bottom:8px;z-index:9999;background:rgba(12,16,22,.82);" +
+      "color:#9fe8b0;font:11px/1.5 ui-monospace,Menlo,monospace;padding:8px 10px;" +
+      "border-radius:8px;border:1px solid rgba(159,232,176,.25);white-space:pre;pointer-events:none";
+    el.textContent = "ölçülüyor…";
+    document.body.appendChild(el);
+    this.perfEl = el;
+    this.perfFrames = 0;
+    this.perfLast = performance.now();
+    this.perfWorst = 0;
+    this.perfPrevFrame = performance.now();
+  }
+
+  private updatePerfHud() {
+    const now = performance.now();
+    const frameMs = now - this.perfPrevFrame;
+    this.perfPrevFrame = now;
+    if (frameMs > this.perfWorst) this.perfWorst = frameMs;
+    this.perfFrames++;
+
+    const elapsed = now - this.perfLast;
+    if (elapsed < 500) return;
+
+    const fps = (this.perfFrames * 1000) / elapsed;
+    const info = this.renderer.info;
+    const mem = info.memory;
+    this.perfEl!.textContent =
+      `${fps.toFixed(0)} FPS   ort ${(elapsed / this.perfFrames).toFixed(1)} ms   en kötü ${this.perfWorst.toFixed(1)} ms\n` +
+      `çizim çağrısı ${info.render.calls}   üçgen ${info.render.triangles.toLocaleString("tr-TR")}\n` +
+      `geometri ${mem.geometries}   doku ${mem.textures}   program ${info.programs?.length ?? 0}`;
+    this.perfFrames = 0;
+    this.perfLast = now;
+    this.perfWorst = 0;
   }
 
   dispose() {
