@@ -142,6 +142,7 @@ const stats = {
   doubleSided: 0,
   matrixAutoUpdate: 0,
   lights: {},
+  activeLights: {},
   shadowLights: 0,
 };
 const geometrySignatures = new Map();
@@ -153,6 +154,8 @@ scene.traverse((o) => {
 
   if (o.isLight) {
     stats.lights[o.type] = (stats.lights[o.type] || 0) + 1;
+    // three.js yalnızca görünür ışıkları shader'a bağlar; asıl maliyet budur
+    if (o.visible) stats.activeLights[o.type] = (stats.activeLights[o.type] || 0) + 1;
     if (o.castShadow) stats.shadowLights++;
   }
 
@@ -257,7 +260,8 @@ if (process.argv.includes("--json")) {
   console.log("  castShadow mesh      :", n(out.castShadow));
   console.log("  transparent materyal :", n(out.transparent));
   console.log("  DoubleSide materyal  :", n(out.doubleSided));
-  console.log("  ışıklar              :", JSON.stringify(out.lights), `gölge yayan: ${out.shadowLights}`);
+  console.log("  ışıklar (toplam)     :", JSON.stringify(out.lights), `gölge yayan: ${out.shadowLights}`);
+  console.log("  ışıklar (shader'da)  :", JSON.stringify(out.activeLights));
 
   console.log("\n=== GEOMETRİ TİPİ ===");
   [...geometryTypes.entries()]

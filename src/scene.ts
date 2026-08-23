@@ -329,8 +329,10 @@ export class ShopScene {
 
     this.prepLight = new THREE.PointLight(0xffd9a0, 1.4, 7, 2);
     this.prepLight.position.set(0.2, 2.8, 0.3);
-    this.prepLight.castShadow = true;
-    this.prepLight.shadow.mapSize.set(512, 512);
+    // Nokta ışığın gölgesi cube map'tir: her kare altı ayrı gölge geçişi
+    // demek. Tezgahın gölgesini zaten güneş ışığı veriyor, bu altı geçiş
+    // görsele neredeyse hiçbir şey katmadan kareyi uzatıyordu.
+    this.prepLight.castShadow = false;
     this.scene.add(this.prepLight);
 
     this.neonLight = new THREE.PointLight(0xff4466, 1.8, 10, 2);

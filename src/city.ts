@@ -1177,9 +1177,13 @@ export function makeCustomLamp(b: { id: string; x: number; z: number; face?: num
   bulb.position.set(0, 3.85, 0.85);
   g.add(bulb);
 
-  // Warm street illumination PointLight
-  const pl = new THREE.PointLight(0xffe088, 0, 18, 1.6);
+  // Warm street illumination PointLight.
+  // visible=false, intensity=0'dan farklıdır: three.js görünmez ışığı ışık
+  // listesine hiç almaz, sönük ışığı ise her fragment'te hesaplamaya devam
+  // eder. Gündüz 21 lambanın tamamı shader'dan böyle düşüyor.
+  const pl = new THREE.PointLight(0xffe088, 2.2, 18, 1.6);
   pl.position.set(0, 3.8, 0.85);
+  pl.visible = false;
   pl.userData.isStreetLamp = true;
   g.add(pl);
 
@@ -2742,9 +2746,12 @@ function buildStreetFurniture(g: THREE.Group, rand: () => number) {
     lg.position.set(x, 0, z);
     g.add(lg);
 
-    // Warm street illumination PointLight — starts OFF (daytime)
-    const pl = new THREE.PointLight(0xffe088, 0, 18, 1.6);
+    // Warm street illumination PointLight — starts OFF (daytime).
+    // Sönük bırakmak yerine gizliyoruz: three.js yalnızca görünür ışıkları
+    // shader'a bağlar, intensity=0 olan ışık yine de per-fragment maliyeti.
+    const pl = new THREE.PointLight(0xffe088, 2.2, 18, 1.6);
     pl.position.set(x, 3.6, z + 0.75);
+    pl.visible = false;
     pl.userData.isStreetLamp = true;
     g.add(pl);
 
@@ -2911,6 +2918,26 @@ export function loadCarTemplate(): Promise<void> {
         src.scale.setScalar(CAR_MODEL_LEN / longest);
         const box2 = new THREE.Box3().setFromObject(src);
         src.position.y -= box2.min.y; // sit on the ground
+        // Modelin düz gri boyasını bir kez şablon üzerinde düzelt: jant/göbek/
+        // fren -> gümüş metal, camlar -> koyu tonlu cam. Klonlar bu materyalleri
+        // paylaştığı için düzeltmenin araç başına tekrarlanması gerekmiyor.
+        // (.glb dosyasının kendisine dokunulmuyor.)
+        src.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!(mesh as any).isMesh || !mesh.material) return;
+          const mat = mesh.material as THREE.MeshStandardMaterial;
+          if (mat.name === "metal_gray") {
+            mat.color.set(0xc9ccd1);
+            mat.metalness = 0.85;
+            mat.roughness = 0.35;
+          } else if (mat.name === "Glass_Gray") {
+            mat.color.set(0x0b0f16);
+            mat.metalness = 0.2;
+            mat.roughness = 0.06;
+            mat.transparent = true;
+            mat.opacity = 0.55;
+          }
+        });
         carTemplate = src;
         resolve();
       },
@@ -2924,41 +2951,31 @@ export function getCarTemplate(): THREE.Object3D | null {
   return carTemplate;
 }
 
+// Gövde boyası renk başına tek materyaldir: aynı renkteki araçlar aynı
+// materyali paylaşır, böylece 20 renklik paletten en fazla 20 materyal çıkar.
+const BODY_MAT_CACHE = new Map<number, THREE.MeshStandardMaterial>();
+function bodyMaterial(base: THREE.MeshStandardMaterial, color: number): THREE.MeshStandardMaterial {
+  let m = BODY_MAT_CACHE.get(color);
+  if (!m) {
+    m = base.clone();
+    m.color.set(color);
+    BODY_MAT_CACHE.set(color, m);
+  }
+  return m;
+}
+
 function makeCarGLTF(color: number): THREE.Group {
   const g = new THREE.Group();
+  // clone(true) geometriyi ve materyalleri paylaşır. Araca özel olması gereken
+  // yalnızca ikisi var: gövde boyası (renk) ve far (tek tek yakılıp söndürülür).
+  // Kalan 15 materyal şablondan paylaşıldığı için araç başına 17 klon yerine
+  // 2 materyal düşüyor — yoksa 30 araç 510 ayrı materyal üretiyordu.
   const m = (carTemplate as THREE.Object3D).clone(true);
-  // clone materials per-instance so each car can be tinted independently
-  m.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if ((mesh as any).isMesh && mesh.material) {
-      mesh.material = Array.isArray(mesh.material)
-        ? mesh.material.map((mm: THREE.Material) => mm.clone())
-        : (mesh.material as THREE.Material).clone();
-    }
-  });
-  // Remove the flat-gray "paint" from the original model so the car reads as a
-  // proper Ferrari: wheel rims/hubs/brakes -> silver metal, windows -> dark
-  // tinted glass. (The .glb file itself is untouched.)
-  m.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!(mesh as any).isMesh || !mesh.material) return;
-    const mat = mesh.material as THREE.MeshStandardMaterial;
-    if (mat.name === "metal_gray") {
-      mat.color.set(0xc9ccd1);
-      mat.metalness = 0.85;
-      mat.roughness = 0.35;
-    } else if (mat.name === "Glass_Gray") {
-      mat.color.set(0x0b0f16);
-      mat.metalness = 0.2;
-      mat.roughness = 0.06;
-      mat.transparent = true;
-      mat.opacity = 0.55;
-    }
-  });
-  const body = m.getObjectByName("body");
+
+  const body = m.getObjectByName("body") as THREE.Mesh | undefined;
   if (body) {
-    const bm = (body as THREE.Mesh).material as THREE.MeshStandardMaterial;
-    if (bm && bm.color) bm.color.set(color);
+    const bm = body.material as THREE.MeshStandardMaterial;
+    if (bm && bm.color) body.material = bodyMaterial(bm, color);
   }
   g.add(m);
 
@@ -2969,10 +2986,18 @@ function makeCarGLTF(color: number): THREE.Group {
   if (fr) fw.push(fr);
   g.userData.frontWheels = fw;
 
-  // night-mode headlights use the model's own light material (no extra meshes)
+  // night-mode headlights use the model's own light material (no extra meshes).
+  // Bu tek materyal araç başına klonlanır: farlar tek tek yakılıp söndürülüyor
+  // (park eden araç farını kapatır), paylaşılsa hepsi birlikte yanardı.
   const head = m.getObjectByName("lights") || m.getObjectByName("leds");
   const hm = head && ((head as THREE.Mesh).material as THREE.MeshStandardMaterial);
-  g.userData.hlMat = hm && (hm as any).isMeshStandardMaterial ? hm : undefined;
+  if (head && hm && (hm as any).isMeshStandardMaterial) {
+    const own = hm.clone();
+    (head as THREE.Mesh).material = own;
+    g.userData.hlMat = own;
+  } else {
+    g.userData.hlMat = undefined;
+  }
   g.userData.isGLTF = true;
   return g;
 }
@@ -3393,7 +3418,7 @@ export function setCityNightMode(anim: CityAnim, isNight: boolean) {
     anim.parentGroup.traverse((obj) => {
       // Tagged streetlamp PointLights: ON at night, OFF in day
       if (obj instanceof THREE.PointLight && obj.userData.isStreetLamp) {
-        obj.intensity = isNight ? 2.2 : 0;
+        obj.visible = isNight;
         return;
       }
       // Tagged ground light pools: visible at night, hidden in day
