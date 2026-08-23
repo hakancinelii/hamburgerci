@@ -184,11 +184,14 @@ export function buildKasabaTerrain(scene: THREE.Scene): {
   grassMat.polygonOffset = true;
   grassMat.polygonOffsetFactor = 2;
   grassMat.polygonOffsetUnits = 2;
-  group.add(plane(1600, 1500, grassMat, 0, -0.05, 0));
+  group.add(plane(3200, 3000, grassMat, 0, -0.05, 0));
 
   // shop lot + apron (kept clear for gameplay)
   group.add(plane(theme.lot.width, theme.lot.depth, concreteMat, theme.lot.x, 0.015, theme.lot.z));
   group.add(plane(16, 6.5, concreteMat, 0, 0.018, 5.2));
+
+  // Lake + bridge (crosses the EW main road at z=14; aligned to city.ts EW_ROADS)
+  addLakeAndBridge(group, concreteMat, roadMat);
 
   // joint lines on lot
   addPaveJoints(
@@ -257,3 +260,79 @@ function addShopHedges(group: THREE.Group, vegColor: number) {
   hedge(-6.9, 6.6, 1.8, 0.8);
   hedge(6.9, 6.6, 1.8, 0.8);
 }
+
+// Lake with a road bridge crossing it on the EW main road (z = 14, width 6.4).
+// Keep EW_Z / EW_W in sync with EW_ROADS in city.ts.
+function addLakeAndBridge(
+  group: THREE.Group,
+  concreteMat: THREE.MeshStandardMaterial,
+  roadMat: THREE.MeshStandardMaterial,
+) {
+  const EW_Z = 14;
+  const EW_W = 6.4;
+  const cx = 40;
+  const cz = EW_Z;
+  const R = 24;
+
+  // lake bed (slightly below water so the grass never bleeds through)
+  const bed = new THREE.Mesh(
+    new THREE.CircleGeometry(R + 1.5, 56),
+    new THREE.MeshStandardMaterial({ color: 0x12404f, roughness: 1 }),
+  );
+  bed.rotation.x = -Math.PI / 2;
+  bed.position.set(cx, -0.35, cz);
+  bed.receiveShadow = true;
+  group.add(bed);
+
+  // water surface (just above the grass so it reads as a lake, below the road)
+  const water = new THREE.Mesh(
+    new THREE.CircleGeometry(R, 56),
+    new THREE.MeshStandardMaterial({
+      color: 0x2a7fa0,
+      roughness: 0.12,
+      metalness: 0.15,
+      transparent: true,
+      opacity: 0.82,
+    }),
+  );
+  water.rotation.x = -Math.PI / 2;
+  water.position.set(cx, 0.0, cz);
+  water.receiveShadow = true;
+  group.add(water);
+
+  // bridge deck: raised asphalt slab spanning the lake, sitting on the road line
+  const deckLen = R * 2 + 7;
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(deckLen, 0.32, EW_W + 1.4), roadMat);
+  deck.position.set(cx, 0.07, cz);
+  deck.castShadow = true;
+  deck.receiveShadow = true;
+  group.add(deck);
+
+  // side rails / parapets
+  for (const sz of [-(EW_W / 2 + 0.8), EW_W / 2 + 0.8]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(deckLen, 0.55, 0.18), concreteMat);
+    rail.position.set(cx, 0.4, cz + sz);
+    rail.castShadow = true;
+    group.add(rail);
+  }
+
+  // support piers descending into the water
+  for (const px of [cx - 14, cx, cx + 14]) {
+    const pier = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.7, 0.85, 1.0, 14),
+      concreteMat,
+    );
+    pier.position.set(px, -0.12, cz);
+    pier.castShadow = true;
+    group.add(pier);
+  }
+
+  // short approach ramps blend the deck into the surrounding grass
+  for (const sx of [-(deckLen / 2 + 3), deckLen / 2 + 3]) {
+    const ramp = new THREE.Mesh(new THREE.BoxGeometry(6, 0.2, EW_W + 1.4), concreteMat);
+    ramp.position.set(cx + sx, 0.0, cz);
+    ramp.receiveShadow = true;
+    group.add(ramp);
+  }
+}
+

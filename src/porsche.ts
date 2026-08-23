@@ -145,7 +145,7 @@ export function loadPorscheTemplate(): Promise<void> {
         const size = new THREE.Vector3();
         bb.getSize(size);
         const longest = Math.max(size.x, size.y, size.z) || 1;
-        src.scale.setScalar(2.6 / longest);
+        src.scale.setScalar(3.9 / longest);
 
         const bb2 = computeBB(src, skipShadow);
         src.position.y -= bb2.min.y;

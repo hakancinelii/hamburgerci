@@ -70,9 +70,9 @@ const FACADE = [0xe8ddd0, 0xd9cfc2, 0xc8bdb0, 0xb8c4c8, 0xd4c8b8, 0xc0c8c4, 0xe0
 const ACCENT = [0x8b4513, 0x5d4037, 0x37474f, 0x6d4c41, 0x455a64, 0x795548];
 const ROOF = [0x3d4450, 0x4a3728, 0x5c4033, 0x2c3540, 0x6b3a2a];
 const CAR = [
-  0xc0392b, 0x2980b9, 0xf39c12, 0x27ae60, 0x8e44ad, 0x1abc9c, 0x34495e, 0xecf0f1,
-  0xe67e22, 0x2c3e50, 0xbdc3c7, 0x7f8c8d, 0x0d47a1, 0x6d4c41, 0xaa00ff, 0x00897b,
-  0xc62828, 0x1565c0, 0x37474f, 0x5d4037,
+  0xb71c1c, 0x0d47a1, 0x1565c0, 0x212121, 0x9e9e9e, 0x37474f, 0x1b5e20, 0x4e342e,
+  0xfafafa, 0xe65100, 0x6a1b9a, 0x00838f, 0x263238, 0xb0bec5, 0xc62828, 0x37474f,
+  0xffb300, 0x004d40, 0x455a64, 0x5d4037,
 ];
 
 const S = 5; // city scale multiplier
@@ -2882,6 +2882,8 @@ function buildTrees(g: THREE.Group, rand: () => number) {
    Loaded once; makeCar() clones it so all traffic/park/gas cars are the
    detailed model. The player car is the Porsche (see porsche.ts). */
 let carTemplate: THREE.Object3D | null = null;
+// Target body length for detailed car models (50% larger than the ~2.6 base).
+const CAR_MODEL_LEN = 3.9;
 
 export function loadCarTemplate(): Promise<void> {
   return new Promise((resolve) => {
@@ -2906,7 +2908,7 @@ export function loadCarTemplate(): Promise<void> {
         const size = new THREE.Vector3();
         box.getSize(size);
         const longest = Math.max(size.x, size.y, size.z) || 1;
-        src.scale.setScalar(2.6 / longest);
+        src.scale.setScalar(CAR_MODEL_LEN / longest);
         const box2 = new THREE.Box3().setFromObject(src);
         src.position.y -= box2.min.y; // sit on the ground
         carTemplate = src;
