@@ -7,6 +7,7 @@ import {
   updateCity,
   makeCar,
   loadCarTemplate,
+  loadHorseTemplates,
   setHeadlights,
   type CityAnim,
   ROAD_BANDS,
@@ -319,7 +320,7 @@ export class ShopScene {
     // Preload both the Ferrari (traffic/park/gas cars) and the Porsche
     // (player car) models, then build the world and the player car.
     // Each loader resolves even on error (falls back to box cars).
-    Promise.all([loadCarTemplate(), loadPorscheTemplate()]).finally(() => {
+    Promise.all([loadCarTemplate(), loadPorscheTemplate(), loadHorseTemplates()]).finally(() => {
       this.buildWorld();
       this.setupDrive(container);
     });

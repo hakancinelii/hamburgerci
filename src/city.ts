@@ -2165,7 +2165,9 @@ function buildFarm(g: THREE.Group, r: { x0: number; x1: number; z0: number; z1: 
     const loop = idx % 2 === 0 ? horseLoop1 : horseLoop2;
     const startPointIdx = idx * 2 % loop.length;
     const startPos = loop[startPointIdx].clone();
-    const horseMesh = makeHorseModel(hData.coat, hData.mane, hData.star);
+    const horseMesh = horseTemplates.length
+      ? horseTemplates[idx % horseTemplates.length].clone(true)
+      : makeHorseModel(hData.coat, hData.mane, hData.star);
     horseMesh.position.copy(startPos);
     g.add(horseMesh);
 
@@ -2918,6 +2920,63 @@ export function loadCarTemplate(): Promise<void> {
       () => resolve(), // on error: fallback to box cars
     );
   });
+}
+
+// ── Farm horse GLTF models (replace the primitive makeHorseModel) ──
+// Drop the 3 Sketchfab horse .glb files into public/models/horses/ named
+// horse1.glb / horse2.glb / horse3.glb. If a file is missing the loader
+// silently skips it and the primitive horse is used as a fallback.
+let horseTemplates: THREE.Group[] = [];
+const HORSE_FILES = [
+  "/models/horses/horse1.glb",
+  "/models/horses/horse2.glb",
+  "/models/horses/horse3.glb",
+];
+// If a model faces a different forward axis, adjust its yaw (radians) here.
+const HORSE_YAW = [0, 0, 0];
+const HORSE_TARGET_LEN = 3.2;
+
+export function loadHorseTemplates(): Promise<void> {
+  return new Promise((resolve) => {
+    const draco = new DRACOLoader();
+    draco.setDecoderPath("/draco/");
+    const loader = new GLTFLoader();
+    loader.setDRACOLoader(draco);
+    let remaining = HORSE_FILES.length;
+    let finished = false;
+    const finish = () => {
+      remaining -= 1;
+      if (remaining <= 0 && !finished) {
+        finished = true;
+        resolve();
+      }
+    };
+    HORSE_FILES.forEach((url, i) => {
+      loader.load(
+        url,
+        (gltf) => {
+          const src = gltf.scene;
+          src.rotation.y = HORSE_YAW[i] || 0;
+          src.updateMatrixWorld(true);
+          const box = new THREE.Box3().setFromObject(src);
+          const size = new THREE.Vector3();
+          box.getSize(size);
+          const horiz = Math.max(size.x, size.z) || 1;
+          src.scale.setScalar(HORSE_TARGET_LEN / horiz);
+          const box2 = new THREE.Box3().setFromObject(src);
+          src.position.y -= box2.min.y; // sit on the ground
+          horseTemplates.push(src);
+          finish();
+        },
+        undefined,
+        () => finish(), // missing/failed -> skip, fallback to primitive horse
+      );
+    });
+  });
+}
+
+export function getHorseTemplates(): THREE.Group[] {
+  return horseTemplates;
 }
 
 export function getCarTemplate(): THREE.Object3D | null {
