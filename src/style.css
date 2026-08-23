@@ -87,6 +87,9 @@ html, body {
 .btn.primary { background: var(--red); border-color: var(--red-dark); color: #fff; }
 .btn.good { background: var(--green); border-color: var(--green-dark); color: #fff; }
 .btn.guest { background: var(--blue); border-color: var(--blue-dark); color: #fff; }
+#btn-prep-toggle { font-weight: 800; }
+#btn-prep-toggle.on { background: var(--orange); border-color: var(--orange-dark); color: #fff; }
+#btn-prep-toggle.off { background: var(--paper-2); }
 .btn.warn { background: var(--orange); border-color: var(--orange-dark); color: #fff; }
 .btn.danger { background: var(--red); border-color: var(--red-dark); color: #fff; }
 .btn.big { padding: 14px 28px; font-size: 18px; width: 100%; }
@@ -576,7 +579,7 @@ html, body {
 
 @media (max-width: 768px) {
   #bottom-nav { display: flex; }
-  .hud > .btn { display: none; }
+  .hud > .btn:not(#btn-prep-toggle) { display: none; }
   .panel {
     bottom: calc(60px + env(safe-area-inset-bottom));
   }

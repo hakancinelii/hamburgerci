@@ -2180,6 +2180,12 @@ export class ShopScene {
     handle.castShadow = true;
     this.scene.add(handle);
     this.handle = handle;
+
+    // Hidden by default; the "Sipariş Tezgâhı" button toggles it on.
+    this.prepGroup.visible = false;
+    this.handle.visible = false;
+    const svc = document.getElementById("service-panel");
+    if (svc) svc.dataset.hidden = "1";
   }
 
   private applyPrepScale(s: number) {
@@ -2423,11 +2429,11 @@ export class ShopScene {
 
   private makePrepToggle() {
     const btn = document.createElement("button");
-    btn.textContent = "✕ Sipariş Tezgâhı";
-    btn.style.cssText =
-      "position:fixed;right:10px;top:56px;z-index:200;padding:7px 10px;cursor:pointer;" +
-      "background:rgba(0,0,0,0.6);color:#ffd0c0;border:1px solid #7a4a3a;border-radius:6px;" +
-      "font:14px ui-monospace,Menlo,Consolas,monospace;outline:none;";
+    btn.id = "btn-prep-toggle";
+    btn.type = "button";
+    btn.className = "btn off";
+    btn.innerHTML = "🍔 Sipariş Tezgâhı";
+    btn.title = "Sipariş tezgâhını aç/kapat";
     btn.addEventListener("click", () => {
       if (!this.prepGroup) return;
       const vis = !this.prepGroup.visible;
@@ -2435,10 +2441,11 @@ export class ShopScene {
       if (this.handle) this.handle.visible = vis;
       const panel = document.getElementById("service-panel");
       if (panel) panel.dataset.hidden = vis ? "" : "1";
-      btn.textContent = vis ? "✕ Sipariş Tezgâhı" : "▢ Sipariş Tezgâhı";
-      btn.style.color = vis ? "#ffd0c0" : "#9ccc65";
+      btn.classList.toggle("on", vis);
+      btn.classList.toggle("off", !vis);
     });
-    document.body.appendChild(btn);
+    const hud = document.getElementById("hud");
+    (hud ?? document.body).appendChild(btn);
   }
 
   private clearParcelHighlight() {
