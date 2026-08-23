@@ -1090,6 +1090,7 @@ export function addCustomBuilding(anim: CityAnim, x: number, z: number, w = 8, d
   const grp = makeBuilding(bInfo, seed, rng(seed), false);
   grp.userData.buildingId = id;
   bInfo.group = grp;
+  foldBuilding(grp);
   anim.blocksGroup.add(grp);
   anim.buildings.set(id, bInfo);
   updateBuildingCollider(anim, bInfo);
@@ -1180,6 +1181,7 @@ export function addCustomParkingLot(anim: CityAnim, x: number, z: number, capaci
   };
   const grp = makeCustomParkingLot(bInfo);
   bInfo.group = grp;
+  foldBuilding(grp);
   anim.blocksGroup.add(grp);
   anim.buildings.set(id, bInfo);
   registerParkingSpots(anim);
@@ -1854,6 +1856,7 @@ export function addCustomLamp(anim: CityAnim, x: number, z: number): BuildingInf
   };
   const grp = makeCustomLamp(bInfo);
   bInfo.group = grp;
+  foldBuilding(grp);
   anim.blocksGroup.add(grp);
   anim.buildings.set(id, bInfo);
   saveCityBuildings(anim);
@@ -1876,6 +1879,7 @@ export function addCustomGasStation(anim: CityAnim, x: number, z: number): Build
   const grp = makeGasStation(bInfo);
   grp.userData.buildingId = id;
   bInfo.group = grp;
+  foldBuilding(grp);
   anim.blocksGroup.add(grp);
   anim.buildings.set(id, bInfo);
   updateBuildingCollider(anim, bInfo);
@@ -1898,6 +1902,7 @@ export function addCustomTree(anim: CityAnim, x: number, z: number, treeType = 0
   };
   const grp = makeCustomTree(bInfo);
   bInfo.group = grp;
+  foldBuilding(grp);
   anim.blocksGroup.add(grp);
   anim.buildings.set(id, bInfo);
   saveCityBuildings(anim);
@@ -1915,6 +1920,10 @@ export function resetCityBuildings(anim: CityAnim) {
   anim.colliders = anim.colliders.filter((c) => !c.id);
   if (anim.blocksGroup) {
     buildBlocks(anim.blocksGroup, rng(42), anim);
+    // buildBlocks yalnızca binaları değil çiftlik, çit gibi sabit yapıları da
+    // yeniden kuruyor; onlar da katlanmalı yoksa plan her sıfırlandığında şehir
+    // ilk kurulumdaki çizim çağrısı sayısına geri dönemez.
+    if (anim.parentGroup) mergeStaticCity(anim.parentGroup, anim);
   }
 }
 
@@ -1963,6 +1972,7 @@ function buildBlocks(g: THREE.Group, rand: () => number, anim: CityAnim) {
       }
       grp.userData.buildingId = b.id;
       bInfo.group = grp;
+      foldBuilding(grp);
       g.add(grp);
       anim.buildings.set(b.id, bInfo);
       updateBuildingCollider(anim, bInfo);
@@ -2089,6 +2099,7 @@ function buildBlocks(g: THREE.Group, rand: () => number, anim: CityAnim) {
     const grp = makeBuilding(bInfo, i, rand, isFlag);
     grp.userData.buildingId = id;
     bInfo.group = grp;
+    foldBuilding(grp);
     g.add(grp);
     anim.buildings.set(id, bInfo);
     updateBuildingCollider(anim, bInfo);
@@ -5304,6 +5315,17 @@ export function foldGroup(
 }
 
 function mergeStaticCity(parent: THREE.Group, anim: CityAnim) {
+  // Şehir planı sıfırlandığında ikinci kez çağrılıyor: önceki turun ürettiği
+  // birleşik geometriler artık kimsenin işine yaramaz, GPU tamponlarını bırak.
+  const previous = parent.getObjectByName("static-city");
+  if (previous) {
+    previous.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) mesh.geometry.dispose();
+    });
+    parent.remove(previous);
+  }
+
   const moving = new Set<THREE.Object3D>();
   for (const c of anim.cars) moving.add(c.root);
   for (const p of anim.parkers) moving.add(p.root);
@@ -5351,4 +5373,11 @@ function mergeStaticCity(parent: THREE.Group, anim: CityAnim) {
 
   // taşınabilir binalar ve lamba direkleri: kendi içlerinde katlan
   for (const child of deferred) foldGroup(child, blocked);
+}
+
+/** Tek bir bina/ağaç/lamba grubunu kendi içinde katlar. mergeStaticCity yalnızca
+ *  ilk kurulumda çalıştığı için sonradan eklenen ve şehir planı sıfırlandığında
+ *  yeniden kurulan gruplar bu çağrı olmadan katlanmadan kalıyordu. */
+export function foldBuilding(group: THREE.Object3D) {
+  foldGroup(group, new Set());
 }
