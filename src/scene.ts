@@ -6,6 +6,7 @@ import { buildKasabaTerrain, KASABA } from "./terrain";
 import {
   updateCity,
   makeCar,
+  loadCarTemplate,
   setHeadlights,
   type CityAnim,
   ROAD_BANDS,
@@ -316,9 +317,10 @@ export class ShopScene {
     this.renderer.toneMappingExposure = 1.05;
     container.appendChild(this.renderer.domElement);
 
-    // Preload the Porsche model, then build the world and the player car.
-    // If loading fails, buildWorld/setupDrive still run (fallback to box car).
-    loadPorscheTemplate().finally(() => {
+    // Preload both the Ferrari (traffic/park/gas cars) and the Porsche
+    // (player car) models, then build the world and the player car.
+    // Each loader resolves even on error (falls back to box cars).
+    Promise.all([loadCarTemplate(), loadPorscheTemplate()]).finally(() => {
       this.buildWorld();
       this.setupDrive(container);
     });

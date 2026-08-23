@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 
 const rng = (seed: number) => {
   let s = seed >>> 0;
@@ -2876,7 +2878,90 @@ function buildTrees(g: THREE.Group, rand: () => number) {
   }
 }
 
+/* ── Real GLTF car model (Three.js ferrari.glb) ──
+   Loaded once; makeCar() clones it so all traffic/park/gas cars are the
+   detailed model. The player car is the Porsche (see porsche.ts). */
+let carTemplate: THREE.Object3D | null = null;
+
+export function loadCarTemplate(): Promise<void> {
+  return new Promise((resolve) => {
+    const draco = new DRACOLoader();
+    draco.setDecoderPath("/draco/");
+    const loader = new GLTFLoader();
+    loader.setDRACOLoader(draco);
+    loader.load(
+      "/models/ferrari.glb",
+      (gltf) => {
+        const src = gltf.scene;
+        // orient the model so its forward (front wheels) points to +X
+        const fl = src.getObjectByName("wheel_fl");
+        const fr = src.getObjectByName("wheel_fr");
+        if (fl && fr) {
+          const fx = (fl.position.x + fr.position.x) / 2;
+          const fz = (fl.position.z + fr.position.z) / 2;
+          src.rotation.y = Math.atan2(fz, fx);
+        }
+        src.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(src);
+        const size = new THREE.Vector3();
+        box.getSize(size);
+        const longest = Math.max(size.x, size.y, size.z) || 1;
+        src.scale.setScalar(2.6 / longest);
+        const box2 = new THREE.Box3().setFromObject(src);
+        src.position.y -= box2.min.y; // sit on the ground
+        carTemplate = src;
+        resolve();
+      },
+      undefined,
+      () => resolve(), // on error: fallback to box cars
+    );
+  });
+}
+
+export function getCarTemplate(): THREE.Object3D | null {
+  return carTemplate;
+}
+
+function makeCarGLTF(color: number): THREE.Group {
+  const g = new THREE.Group();
+  const m = (carTemplate as THREE.Object3D).clone(true);
+  // clone materials per-instance so each car can be tinted independently
+  m.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if ((mesh as any).isMesh && mesh.material) {
+      mesh.material = Array.isArray(mesh.material)
+        ? mesh.material.map((mm: THREE.Material) => mm.clone())
+        : (mesh.material as THREE.Material).clone();
+    }
+  });
+  const body = m.getObjectByName("body");
+  if (body) {
+    const bm = (body as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    if (bm && bm.color) bm.color.set(color);
+  }
+  g.add(m);
+
+  const fw: THREE.Object3D[] = [];
+  const fl = m.getObjectByName("wheel_fl");
+  const fr = m.getObjectByName("wheel_fr");
+  if (fl) fw.push(fl);
+  if (fr) fw.push(fr);
+  g.userData.frontWheels = fw;
+
+  // night-mode headlights use the model's own light material (no extra meshes)
+  const head = m.getObjectByName("lights") || m.getObjectByName("leds");
+  const hm = head && ((head as THREE.Mesh).material as THREE.MeshStandardMaterial);
+  g.userData.hlMat = hm && (hm as any).isMeshStandardMaterial ? hm : undefined;
+  g.userData.isGLTF = true;
+  return g;
+}
+
 export function makeCar(color: number, kind = 0): THREE.Group {
+  if (carTemplate) return makeCarGLTF(color);
+  return makeCarBox(color, kind);
+}
+
+function makeCarBox(color: number, kind = 0): THREE.Group {
   const g = new THREE.Group();
   let col = color;
 
