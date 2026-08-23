@@ -5220,7 +5220,10 @@ function foldable(
       ok = false;
       return;
     }
-    if ((o as unknown as THREE.Light).isLight || (o as THREE.InstancedMesh).isInstancedMesh) {
+    // Işık, örneklenmiş mesh, nokta bulutu ve çizgi katlanamaz: birleştirme
+    // yalnızca mesh geometrisi topluyor, diğerleri sessizce kaybolurdu.
+    const any = o as unknown as { isLight?: boolean; isInstancedMesh?: boolean; isPoints?: boolean; isLine?: boolean; isSprite?: boolean };
+    if (any.isLight || any.isInstancedMesh || any.isPoints || any.isLine || any.isSprite) {
       ok = false;
       return;
     }
@@ -5278,7 +5281,7 @@ function flushBuckets(buckets: Map<string, MergeBucket>): THREE.Mesh[] {
 
 /** Bir grubun içindeki hareketsiz parçaları grubun yerel uzayında katlar.
  *  Grup taşınmaya, döndürülmeye ve silinmeye devam edebilir. */
-function foldGroup(
+export function foldGroup(
   group: THREE.Object3D,
   blockedMaterials: Set<THREE.Material>,
   keep?: Set<THREE.Object3D>,

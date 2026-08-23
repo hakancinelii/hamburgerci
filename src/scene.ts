@@ -21,6 +21,7 @@ import {
   resetCityBuildings,
   type BuildingInfo,
   setCityNightMode,
+  foldGroup,
 } from "./city";
 import * as sfx from "./audio";
 import { loadPorscheTemplate, makePorscheCar, getPorscheTemplate } from "./porsche";
@@ -529,6 +530,35 @@ export class ShopScene {
     this.makeNightSky();
     // the main avenue in front of the shop is named after Atatürk
     this.makeStreetSign("Mustafa Kemal Atatürk Caddesi", 8.5, 11.5);
+    this.foldShopGeometry();
+  }
+
+  /* ── Dükkânın sabit parçalarını katla ──
+     Duvarlar, tezgâh gövdesi, mutfak, cephe ve dış donatı 450 küsur ayrı mesh
+     ediyor ve hiçbiri kıpırdamıyor. Aynı materyali kullananlar tek geometride
+     birleşiyor.
+
+     Katlama, işareti olan hiçbir şeye dokunmuyor (foldGroup, userData taşıyan
+     alt ağaçları ve ışıkları atlar); burada ayrıca çalışma zamanında referansı
+     tutulan gruplar da elle korunuyor — hamburger yığını, buhar, sipariş
+     tezgâhı, menü tabelası, gece göğü ve şehrin kendisi. */
+  private foldShopGeometry() {
+    const keep = new Set<THREE.Object3D>();
+    for (const o of [
+      this.burgerRoot,
+      this.terrainGroup,
+      this.prepGroup,
+      this.handle,
+      this.menuBoard,
+      this.steamParticles,
+      this.starsGroup,
+      this.moonGroup,
+      this.coordGroup,
+      this.parcelGroup,
+    ]) {
+      if (o) keep.add(o);
+    }
+    foldGroup(this.scene, new Set(), keep);
   }
 
   private makeStreetSign(text: string, x: number, z: number) {
