@@ -4088,6 +4088,8 @@ this.steamParticles = new THREE.Points(geo, mat);
   private resLastChange = 0;
   private resPrevFrame = 0;
   private resFailedAt = Infinity; // bu ölçekte bir kez zorlandık, geri dönme
+  private resWarmupUntil = 0;
+  private resPrograms = -1;
   private readonly resCeiling = Math.min(window.devicePixelRatio, 1.25);
 
   private adaptResolution() {
@@ -4096,6 +4098,22 @@ this.steamParticles = new THREE.Points(geo, mat);
     this.resPrevFrame = now;
     // ilk kare ve sekme arka plandayken biriken sıçramalar ölçüme girmesin
     if (frameMs <= 0 || frameMs > 100) return;
+
+    // Isınma: ilk saniyeler gölgelendirici derlemesi ve doku yüklemesiyle
+    // geçiyor, kareler doğal olarak uzun. Bunları ölçüme katmak çözünürlüğü
+    // daha oyun başlamadan düşürürdü.
+    if (this.resWarmupUntil === 0) this.resWarmupUntil = now + 4000;
+    if (now < this.resWarmupUntil) return;
+
+    // Gölgelendirici sayısı değiştiyse (gece moduna geçiş gibi) yeni programlar
+    // derleniyor demektir; o turun kareleri ölçüyü bozar.
+    const programs = this.renderer.info.programs?.length ?? 0;
+    if (programs !== this.resPrograms) {
+      this.resPrograms = programs;
+      this.resSamples.length = 0;
+      this.resWarmupUntil = now + 1500;
+      return;
+    }
 
     this.resSamples.push(frameMs);
     if (this.resSamples.length < 60) return;
