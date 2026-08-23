@@ -192,7 +192,6 @@ export class ShopScene {
   sunLight!: THREE.DirectionalLight;
   fillLight!: THREE.DirectionalLight;
   warmLight!: THREE.PointLight;
-  coolLight!: THREE.PointLight;
   starsGroup: THREE.Points | null = null;
   moonGroup: THREE.Group | null = null;
   nightMode = false;
@@ -309,7 +308,7 @@ export class ShopScene {
       antialias: true,
       powerPreference: "high-performance",
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.0));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1645,13 +1644,13 @@ export class ShopScene {
     this.sunLight = new THREE.DirectionalLight(0xfff2d8, 1.35);
     this.sunLight.position.set(8, 16, 10);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 1;
-    this.sunLight.shadow.camera.far = 120;
-    this.sunLight.shadow.camera.left = -40;
-    this.sunLight.shadow.camera.right = 40;
-    this.sunLight.shadow.camera.top = 40;
-    this.sunLight.shadow.camera.bottom = -30;
+    this.sunLight.shadow.camera.far = 110;
+    this.sunLight.shadow.camera.left = -36;
+    this.sunLight.shadow.camera.right = 36;
+    this.sunLight.shadow.camera.top = 32;
+    this.sunLight.shadow.camera.bottom = -28;
     this.sunLight.shadow.bias = -0.00025;
     this.sunLight.shadow.normalBias = 0.02;
     this.scene.add(this.sunLight);
@@ -1663,10 +1662,6 @@ export class ShopScene {
     this.warmLight = new THREE.PointLight(0xffb060, 0.7, 12, 2);
     this.warmLight.position.set(-2.5, 3.2, -2);
     this.scene.add(this.warmLight);
-
-    this.coolLight = new THREE.PointLight(0x88ccee, 0.4, 10, 2);
-    this.coolLight.position.set(3, 3, -3);
-    this.scene.add(this.coolLight);
   }
 
   private makeNightSky() {

@@ -3570,7 +3570,7 @@ function endBusStop(anim: CityAnim) {
 
 function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
   // NS Main Road (x = -14)
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 9; i++) {
     const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 11));
     const dir = i % 2 === 0 ? 1 : -1;
     const laneX = getRightLaneOffset("z", -14, dir);
@@ -3594,7 +3594,7 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
     });
   }
   // EW Main Road (z = 14)
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 8; i++) {
     const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 11));
     const dir = i % 2 === 0 ? 1 : -1;
     const laneZ = getRightLaneOffset("x", 14, dir);
@@ -3618,7 +3618,7 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
     });
   }
   // Outer NS Roads (x = -28*S and x = 28*S)
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 6; i++) {
     const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 11));
     const z = -20 * S + i * 16 * S * 0.5;
     const roadX = (i % 2 === 0 ? -28 : 28) * S;
@@ -4139,6 +4139,32 @@ function placePedestrians(g: THREE.Group, anim: CityAnim, rand: () => number) {
   }
 }
 
+let skylineWinTex: THREE.CanvasTexture | null = null;
+function getSkylineWinTex(): THREE.CanvasTexture {
+  if (skylineWinTex) return skylineWinTex;
+  const c = document.createElement("canvas");
+  c.width = 64;
+  c.height = 64;
+  const x = c.getContext("2d")!;
+  x.fillStyle = "#1b1f27";
+  x.fillRect(0, 0, 64, 64);
+  const cols = 4, rows = 6;
+  const cw = 64 / cols, ch = 64 / rows;
+  for (let r = 0; r < rows; r++) {
+    for (let cI = 0; cI < cols; cI++) {
+      if (Math.random() > 0.55) continue;
+      x.fillStyle = Math.random() > 0.3 ? "#ffd98a" : "#363b45";
+      x.fillRect(cI * cw + cw * 0.18, r * ch + ch * 0.18, cw * 0.64, ch * 0.64);
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.needsUpdate = true;
+  skylineWinTex = t;
+  return t;
+}
+
 function buildSkyline(g: THREE.Group, rand: () => number) {
   const colors = [0xd4c4b0, 0xc8b8a8, 0xb0c0c8, 0xc0b0a0, 0xa8b8b0, 0xd0c8bc, 0xcfc6b8, 0xb8a898];
   for (let i = 0; i < 40; i++) {
@@ -4147,21 +4173,18 @@ function buildSkyline(g: THREE.Group, rand: () => number) {
     const d = 4 + rand() * 5;
     const x = -80 * S * 0.35 + i * 4.2 * S * 0.35 + (rand() - 0.5) * 2;
     const z = -55 * S - rand() * 20 * S * 0.4;
-    const b = box(w, h, d, mat(colors[i % colors.length], 0.92), x, h / 2, z, false, true);
-    g.add(b);
-    const winM = mat(0xffe8a0, 0.35);
-    winM.emissive = new THREE.Color(0xffcc66);
-    winM.emissiveIntensity = 0.2 + rand() * 0.4;
-    const rows = Math.floor(h / 1.3);
-    const cols = Math.floor(w / 0.9);
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        if (rand() > 0.55) continue;
-        const win = new THREE.Mesh(new THREE.PlaneGeometry(0.35, 0.45), winM);
-        win.position.set(x - w / 2 + 0.5 + c * 0.85, 0.9 + r * 1.2, z + d / 2 + 0.02);
-        g.add(win);
-      }
-    }
+    const bMat = mat(colors[i % colors.length], 0.92);
+    // windows baked into a single emissive texture (was ~25 separate meshes
+    // per building -> now 1 mesh per building)
+    const wt = getSkylineWinTex().clone();
+    wt.needsUpdate = true;
+    wt.wrapS = wt.wrapT = THREE.RepeatWrapping;
+    wt.repeat.set(Math.max(2, Math.round(w / 1.6)), Math.max(3, Math.round(h / 2.2)));
+    bMat.emissive = new THREE.Color(0xffcc66);
+    bMat.emissiveMap = wt;
+    bMat.emissiveIntensity = 0.3;
+    bMat.needsUpdate = true;
+    g.add(box(w, h, d, bMat, x, h / 2, z, false, true));
   }
   for (let i = 0; i < 28; i++) {
     const w = 4 + rand() * 5;
