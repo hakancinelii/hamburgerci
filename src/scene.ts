@@ -1120,6 +1120,9 @@ export class ShopScene {
     if (this.cityAnim?.buildings) {
       for (const b of this.cityAnim.buildings.values()) {
         if (b.deleted) continue;
+        // gas stations have their own precise colliders (store + pump islands);
+        // skip the full-footprint box so the player car can drive in
+        if (b.type === "gas_station") continue;
         const hw = (b.w || 4) / 2;
         const hd = (b.d || 4) / 2;
         if (x > b.x - hw - r && x < b.x + hw + r && z > b.z - hd - r && z < b.z + hd + r) {
