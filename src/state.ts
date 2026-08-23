@@ -174,7 +174,7 @@ export function createState(): GameState {
       { id: "ice_cream", name: "🍦 Dondurmacı", type: "ice_cream", owned: false, cost: 4200, level: 1, upgradeCost: 1500, passiveIncomeRate: 24 },
       { id: "pizza", name: "🍕 Pizza Dükkanı", type: "pizza", owned: false, cost: 9800, level: 1, upgradeCost: 3200, passiveIncomeRate: 50 },
       { id: "breakfast", name: "🥞 Köy Kahvaltısı", type: "breakfast", owned: false, cost: 22000, level: 1, upgradeCost: 7500, passiveIncomeRate: 110 },
-      { id: "gas_station", name: "⛽ Benzin İstasyonu", type: "gas_station", owned: false, cost: 45000, level: 1, upgradeCost: 15000, passiveIncomeRate: 230 }
+      { id: "gas_station", name: "⛽ Benzin İstasyonu", type: "gas_station", owned: false, cost: 0, level: 1, upgradeCost: 15000, passiveIncomeRate: 230 } // GEÇİCİ: sahip olma bedava
     ],
     activeBusinessId: "hamburger",
   };

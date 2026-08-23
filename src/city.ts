@@ -935,24 +935,7 @@ export function makeCustomParkingLot(b: { id: string; x: number; z: number; w: n
 export function registerParkingSpots(anim: CityAnim) {
   const spots: { x: number; z: number; ry: number }[] = [];
   
-  // ── Default Expanded Restaurant Parking Lot (Side + Back of Shop) ──
-  // 1) Side Lot (East of Shop, X ≈ 10.5 & 16.5)
-  const sideZRows = [2.2, -0.8, -3.8];
-  for (const sz of sideZRows) {
-    // West-facing bay (towards shop)
-    spots.push({ x: 10.5, z: sz, ry: -Math.PI / 2 });
-    // East-facing bay (towards east border)
-    spots.push({ x: 16.5, z: sz, ry: Math.PI / 2 });
-  }
-
-  // 2) Back Lot (North / Behind Shop, Z ≈ -11.0 & -18.0)
-  const backXCols = [-5.5, -2.5, 0.5, 3.5, 6.5, 9.5, 12.5, 15.5];
-  for (const bx of backXCols) {
-    // South-facing bay (towards shop rear)
-    spots.push({ x: bx, z: -11.0, ry: 0 });
-    // North-facing bay (towards north border)
-    spots.push({ x: bx, z: -18.0, ry: Math.PI });
-  }
+  // (Ada 1 varsayılan park alanı kaldırıldı — sadece editörden eklenenler kullanılır)
 
   // ── Custom Built Lots from City Editor ──
   for (const b of anim.buildings.values()) {
@@ -3706,6 +3689,7 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
 
 
 function buildParkingLot(g: THREE.Group, anim: CityAnim) {
+  return; // Ada 1 (A11) park alanı kaldırıldı
   // ── High-Quality Expanded Parking Lot (Side + Rear of Shop) ──
   const asphalt = mat(0x272b30, 0.95);
   const lineMat = mat(0xffffff, 0.6);
