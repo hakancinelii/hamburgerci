@@ -272,7 +272,7 @@ export class ShopScene {
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private coordGroup: THREE.Group | null = null;
   private hudEl: HTMLElement | null = null;
-  coordVisible = true;
+  coordVisible = false;
   prepGroup: THREE.Group | null = null;
   private buildTarget: THREE.Object3D | null = null;
   private resizing = false;
@@ -691,6 +691,7 @@ export class ShopScene {
     junc.position.set(-14, 0.05, 14);
     g.add(junc);
 
+    g.visible = this.coordVisible;
     this.scene.add(g);
     this.coordGroup = g;
 
@@ -700,6 +701,7 @@ export class ShopScene {
       "color:#bfe3ff;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;border-radius:6px;" +
       "pointer-events:none;z-index:50;white-space:pre;";
     hud.textContent = "X: –   Z: –\nAda: –  Parsel: –";
+    hud.style.display = this.coordVisible ? "" : "none";
     container.appendChild(hud);
     this.hudEl = hud;
   }
@@ -707,6 +709,7 @@ export class ShopScene {
   toggleCoords() {
     this.coordVisible = !this.coordVisible;
     if (this.coordGroup) this.coordGroup.visible = this.coordVisible;
+    if (this.hudEl) this.hudEl.style.display = this.coordVisible ? "" : "none";
   }
 
   private setupDrive(container: HTMLElement) {
@@ -1619,7 +1622,7 @@ export class ShopScene {
   }
 
   updateCoordHud() {
-    if (!this.hudEl) return;
+    if (!this.hudEl || !this.coordVisible) return;
     this.raycaster.setFromCamera(this.hover, this.camera);
     const pt = new THREE.Vector3();
     if (!this.raycaster.ray.intersectPlane(this.groundPlane, pt)) return;
