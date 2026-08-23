@@ -247,9 +247,6 @@ const EW_ROADS = [
   { z: 48 * S, w: 5.2, x0: -35 * S, x1: 35 * S },
   { z: 80 * S, w: 5.2, x0: -40 * S, x1: 40 * S },
   { z: -40 * S, w: 5.2, x0: -40 * S, x1: 40 * S },
-  // ── Gas Station Entry & Exit Service Roads (Ada 4 / Parsel 4) ──
-  { z: -19, w: 4.8, x0: -38, x1: -14 },
-  { z: 11.5, w: 5.0, x0: -38, x1: -14 },
 ];
 
 export const ROAD_BANDS: { axis: "x" | "z"; min: number; max: number }[] = [
@@ -1474,11 +1471,14 @@ export function makeGasStation(b: { id: string; x: number; z: number; w?: number
     g.add(box(0.2, 0.16, 1.6, yellowBollard, storeX + 2.5, 0.1, storeZ + py));
   }
 
-  // ── Service road (yan yol): connects the station front (+Z side) to the main road ──
+  // ── Service road (yan yol): connects the station front (+Z side) to the main EW road ──
   const asphalt = mat(0x3a3f46, 0.95);
-  const sr = new THREE.Mesh(new THREE.PlaneGeometry(7, 11), asphalt);
+  // front edge is at local z=12 (world z=7); main road near edge is world z=10.8 (local z=15.8)
+  const srLen = 3.8;
+  const srCenter = 12 + srLen / 2;
+  const sr = new THREE.Mesh(new THREE.PlaneGeometry(7, srLen), asphalt);
   sr.rotation.x = -Math.PI / 2;
-  sr.position.set(0, 0.014, 12 + 5.5); // from front edge (z=12) out to z=23 (reaches the EW road at z=14)
+  sr.position.set(0, 0.014, srCenter); // reaches the main road edge without overlapping its band
   sr.receiveShadow = true;
   g.add(sr);
 
