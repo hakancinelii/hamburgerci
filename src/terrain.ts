@@ -191,7 +191,7 @@ export function buildKasabaTerrain(scene: THREE.Scene): {
   group.add(plane(16, 6.5, concreteMat, 0, 0.018, 5.2));
 
   // Lake + bridge (crosses the EW main road at z=14; aligned to city.ts EW_ROADS)
-  addLakeAndBridge(group, concreteMat, roadMat);
+  addLakeAndBridge(group, concreteMat);
 
   // joint lines on lot
   addPaveJoints(
@@ -261,9 +261,9 @@ function addShopHedges(group: THREE.Group, vegColor: number) {
   hedge(6.9, 6.6, 1.8, 0.8);
 }
 
-// ── Lake + overpass viaduct ──
+// ── Lake + at-grade bridge ──
 // Lake is ~2x the farm (A11·P2 ≈ 119 x 68) and the EW main road (z=14)
-// crosses it; a raised viaduct (üst geçit) carries the road over the water.
+// crosses it; the road itself is the bridge deck (water sits just below it).
 let waterMatRef: THREE.MeshStandardMaterial | null = null;
 
 function makeNoiseTexture(): THREE.Texture {
@@ -311,16 +311,13 @@ function addSimpleTree(group: THREE.Group, x: number, z: number, color: number) 
 function addLakeAndBridge(
   group: THREE.Group,
   concreteMat: THREE.MeshStandardMaterial,
-  roadMat: THREE.MeshStandardMaterial,
 ) {
   const cx = 140;
   const cz = 14; // EW main road (keep in sync with EW_ROADS in city.ts)
   const RX = 119; // ~farm width
   const RZ = 68; // ~farm depth  -> lake ~2x the farm
-  const deckH = 3.1;
-  const deckW = 9;
 
-  // lake bed + sandy beach shore
+  // lake bed + sandy beach shore (both below the road level).
   const bed = new THREE.Mesh(
     new THREE.CircleGeometry(1, 64),
     new THREE.MeshStandardMaterial({ color: 0x12414f, roughness: 1 }),
@@ -336,10 +333,13 @@ function addLakeAndBridge(
   );
   beach.rotation.x = -Math.PI / 2;
   beach.scale.set(RX + 7, RZ + 7, 1);
-  beach.position.set(cx, -0.04, cz);
+  beach.position.set(cx, -0.02, cz);
   group.add(beach);
 
-  // animated water
+  // Animated water sits JUST BELOW the road (y=0.0 < road y≈0.01). The road
+  // itself therefore reads as the bridge deck, so cars drive ON the bridge over
+  // the water instead of through it, and the entrance is flush with the asphalt
+  // (no kot farkı / ramp).
   const waterMat = new THREE.MeshStandardMaterial({
     color: 0x2f86ad,
     roughness: 0.18,
@@ -353,11 +353,11 @@ function addLakeAndBridge(
   const water = new THREE.Mesh(new THREE.CircleGeometry(1, 64), waterMat);
   water.rotation.x = -Math.PI / 2;
   water.scale.set(RX, RZ, 1);
-  water.position.set(cx, 0.02, cz);
+  water.position.set(cx, 0.0, cz);
   water.receiveShadow = true;
   group.add(water);
 
-  // small island with trees (off the bridge line)
+  // small island with trees (off the road line)
   const ix = cx + 38;
   const iz = cz - 32;
   const island = new THREE.Mesh(
@@ -371,70 +371,32 @@ function addLakeAndBridge(
   addSimpleTree(group, ix - 3, iz - 2, 0x5c8a36);
   addSimpleTree(group, ix + 1, iz - 4, 0x3f6b2a);
 
-  // ── viaduct (üst geçit) on the EW road line ──
-  const deckLen = RX * 2 - 30;
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(deckLen, 0.45, deckW), roadMat);
-  deck.position.set(cx, deckH, cz);
-  deck.castShadow = true;
-  deck.receiveShadow = true;
-  group.add(deck);
-
-  // parapets
-  for (const sz of [-(deckW / 2 + 0.25), deckW / 2 + 0.25]) {
+  // ── at-grade bridge: the road (drawn by buildCity at z=14, y≈0.01) IS the
+  //    deck. We only add low parapets + lamps just outside the 7.2 m carriageway
+  //    so it reads as a bridge, with a flush entrance. ──
+  const deckLen = RX * 2 - 10;
+  const railZ = 4.2; // just outside the carriageway
+  for (const sz of [cz - railZ, cz + railZ]) {
     const rail = new THREE.Mesh(new THREE.BoxGeometry(deckLen, 0.7, 0.35), concreteMat);
-    rail.position.set(cx, deckH + 0.45, cz + sz);
+    rail.position.set(cx, 0.36, sz);
     rail.castShadow = true;
     group.add(rail);
   }
 
-  // twin piers + cross-beams (placed beside the road so they don't clip it)
-  const pierTop = deckH - 0.25;
-  const pierBot = -0.4;
-  const pierH = pierTop - pierBot;
-  const pierCY = (pierTop + pierBot) / 2;
-  const pierZ = deckW / 2 + 1;
-  const xs: number[] = [];
-  for (let x = cx - RX + 18; x <= cx + RX - 18; x += 28) xs.push(x);
-  for (const x of xs) {
-    for (const sz of [cz - pierZ, cz + pierZ]) {
-      const pier = new THREE.Mesh(new THREE.BoxGeometry(1.8, pierH, 1.8), concreteMat);
-      pier.position.set(x, pierCY, sz);
-      pier.castShadow = true;
-      group.add(pier);
-    }
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.8, pierZ * 2), concreteMat);
-    beam.position.set(x, deckH - 0.4, cz);
-    group.add(beam);
-  }
-
-  // approach ramps from the flat road up onto the deck (at each shore)
-  for (const side of [-1, 1] as const) {
-    const shoreX = side < 0 ? cx - RX : cx + RX;
-    const deckEndX = side < 0 ? cx - deckLen / 2 : cx + deckLen / 2;
-    const rl = Math.abs(deckEndX - shoreX);
-    const rcx = (shoreX + deckEndX) / 2;
-    const ang = Math.atan2(deckH - 0.02, rl);
-    const ramp = new THREE.Mesh(new THREE.BoxGeometry(rl, 0.4, deckW), roadMat);
-    ramp.rotation.z = Math.sign(deckEndX - shoreX) * ang;
-    ramp.position.set(rcx, (deckH + 0.02) / 2, cz);
-    ramp.castShadow = true;
-    group.add(ramp);
-  }
-
   // lamp posts along the parapets
-  for (let x = cx - deckLen / 2 + 10; x <= cx + deckLen / 2 - 10; x += 32) {
-    for (const sz of [cz - deckW / 2 - 0.3, cz + deckW / 2 + 0.3]) {
+  for (let x = cx - deckLen / 2 + 12; x <= cx + deckLen / 2 - 12; x += 34) {
+    for (const sz of [cz - railZ - 0.2, cz + railZ + 0.2]) {
       const post = new THREE.Mesh(
         new THREE.CylinderGeometry(0.1, 0.1, 1.4, 8),
         new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.6 }),
       );
-      post.position.set(x, deckH + 1.1, sz);
+      post.position.set(x, 1.1, sz);
       group.add(post);
       const lamp = new THREE.Mesh(
         new THREE.SphereGeometry(0.18, 10, 8),
         new THREE.MeshStandardMaterial({ color: 0xfff2c0, emissive: 0xffe9a8, emissiveIntensity: 0.7 }),
       );
-      lamp.position.set(x, deckH + 1.85, sz);
+      lamp.position.set(x, 1.85, sz);
       group.add(lamp);
     }
   }
