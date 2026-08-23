@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 const rng = (seed: number) => {
   let s = seed >>> 0;
@@ -276,6 +277,8 @@ export function buildCity(scene: THREE.Scene, parent: THREE.Group): CityAnim {
   buildTrafficLights(parent, anim);
   buildSkyline(parent, rand);
   buildFootballField(parent);
+
+  mergeStaticCity(parent, anim);
 
   return anim;
 }
@@ -5020,4 +5023,156 @@ export function updateCity(anim: CityAnim, dt: number, t: number) {
       pos.y = Math.abs(Math.sin(h.gait)) * 0.16;
     }
   }
+}
+
+/* ── Statik şehir geometrisini birleştir ──
+   Yol, kaldırım, ağaç, sokak mobilyası ve silüet hiç kıpırdamıyor ama her biri
+   ayrı mesh olduğu için ayrı bir çizim çağrısına mal oluyordu. Aynı materyali
+   kullananlar tek geometride toplanınca on binlerce çağrı birkaç yüze iniyor.
+
+   Birleştirmenin bedeli görüş piramidi elemesi: birleşmiş mesh, parçalarından
+   biri bile görünürse tamamen çiziliyor. Şehrin bütün statik geometrisi 200 bin
+   üçgen civarında olduğu için bu takas rahatlıkla kârda — o kadar üçgeni her
+   kare çizmek modern bir GPU için sorun değil, on bin çizim çağrısı ise CPU
+   tarafında asıl darboğazdı.
+
+   İki kademe var. Üst kademede sahnenin gerçekten sabit parçaları tek bir
+   "static-city" grubunda toplanıyor. İmar modunda taşınabilen binalar ile ışık
+   taşıyan lamba direkleri oraya giremez; onlar da kendi içlerinde, kendi yerel
+   uzaylarında katlanıyor — grup hâlâ taşınıp silinebiliyor ama içindeki
+   onlarca parça birkaç mesh'e iniyor. */
+
+interface MergeBucket {
+  material: THREE.Material;
+  cast: boolean;
+  receive: boolean;
+  geoms: THREE.BufferGeometry[];
+}
+
+/** Alt ağacında ışık, örneklenmiş mesh, çok materyalli mesh ya da çalışma
+ *  zamanında tek tek aranan bir işaret (pompa kimliği gibi) varsa katlanamaz. */
+function foldable(root: THREE.Object3D, blockedMaterials: Set<THREE.Material>): boolean {
+  let ok = true;
+  root.traverse((o) => {
+    if (!ok) return;
+    if ((o as unknown as THREE.Light).isLight || (o as THREE.InstancedMesh).isInstancedMesh) {
+      ok = false;
+      return;
+    }
+    if (o !== root && Object.keys(o.userData).length > 0) {
+      ok = false;
+      return;
+    }
+    const mesh = o as THREE.Mesh;
+    if (mesh.isMesh && (Array.isArray(mesh.material) || blockedMaterials.has(mesh.material))) ok = false;
+  });
+  return ok;
+}
+
+/** Alt ağaçtaki meshleri materyal + gölge bayraklarına göre kovalara dağıtır. */
+function collectMeshes(
+  buckets: Map<string, MergeBucket>,
+  root: THREE.Object3D,
+  toLocal: THREE.Matrix4,
+): number {
+  let n = 0;
+  const m = new THREE.Matrix4();
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const material = mesh.material as THREE.Material;
+    const key = `${material.uuid}|${mesh.castShadow}|${mesh.receiveShadow}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { material, cast: mesh.castShadow, receive: mesh.receiveShadow, geoms: [] };
+      buckets.set(key, bucket);
+    }
+    m.multiplyMatrices(toLocal, mesh.matrixWorld);
+    // geometriler havuzdan paylaşımlı: kopyala, yoksa dönüşüm kaynağı bozar
+    bucket.geoms.push(mesh.geometry.clone().applyMatrix4(m));
+    n++;
+  });
+  return n;
+}
+
+function flushBuckets(buckets: Map<string, MergeBucket>): THREE.Mesh[] {
+  const out: THREE.Mesh[] = [];
+  for (const bucket of buckets.values()) {
+    const geometry = bucket.geoms.length === 1 ? bucket.geoms[0] : mergeGeometries(bucket.geoms, false);
+    if (!geometry) continue; // uyumsuz öznitelik seti: bu kovayı atla
+    if (bucket.geoms.length > 1) for (const g of bucket.geoms) g.dispose();
+    const mesh = new THREE.Mesh(geometry, bucket.material);
+    mesh.castShadow = bucket.cast;
+    mesh.receiveShadow = bucket.receive;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    out.push(mesh);
+  }
+  return out;
+}
+
+/** Bir grubun içindeki hareketsiz parçaları grubun yerel uzayında katlar.
+ *  Grup taşınmaya, döndürülmeye ve silinmeye devam edebilir. */
+function foldGroup(group: THREE.Object3D, blockedMaterials: Set<THREE.Material>) {
+  group.updateMatrixWorld(true);
+  const toLocal = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const buckets = new Map<string, MergeBucket>();
+  const consumed: THREE.Object3D[] = [];
+
+  for (const child of [...group.children]) {
+    if (!foldable(child, blockedMaterials)) continue;
+    if (collectMeshes(buckets, child, toLocal)) consumed.push(child);
+  }
+  if (consumed.length < 2) return; // tek parçayı katlamanın kazancı yok
+
+  const merged = flushBuckets(buckets);
+  if (!merged.length) return;
+  for (const child of consumed) group.remove(child);
+  for (const mesh of merged) group.add(mesh);
+}
+
+function mergeStaticCity(parent: THREE.Group, anim: CityAnim) {
+  const moving = new Set<THREE.Object3D>();
+  for (const c of anim.cars) moving.add(c.root);
+  for (const p of anim.parkers) moving.add(p.root);
+  for (const p of anim.people) moving.add(p.root);
+  for (const h of anim.horses) moving.add(h.root);
+  if (anim.bus) moving.add(anim.bus.root);
+
+  // rengi her kare güncellenen trafik lambası materyalleri
+  const blocked = new Set<THREE.Material>();
+  for (const h of anim.sig.heads) {
+    blocked.add(h.r);
+    blocked.add(h.y);
+    blocked.add(h.g);
+  }
+
+  const identity = new THREE.Matrix4();
+  const buckets = new Map<string, MergeBucket>();
+  const consumed: THREE.Object3D[] = [];
+  const deferred: THREE.Object3D[] = [];
+
+  for (const child of [...parent.children]) {
+    if (moving.has(child)) continue;
+    if (child.userData.buildingId || !foldable(child, blocked)) {
+      deferred.push(child);
+      continue;
+    }
+    child.updateMatrixWorld(true);
+    if (collectMeshes(buckets, child, identity)) consumed.push(child);
+  }
+
+  const merged = flushBuckets(buckets);
+  if (merged.length) {
+    const group = new THREE.Group();
+    group.name = "static-city";
+    group.matrixAutoUpdate = false;
+    group.updateMatrix();
+    for (const mesh of merged) group.add(mesh);
+    for (const child of consumed) parent.remove(child);
+    parent.add(group);
+  }
+
+  // taşınabilir binalar ve lamba direkleri: kendi içlerinde katlan
+  for (const child of deferred) foldGroup(child, blocked);
 }
