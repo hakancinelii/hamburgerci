@@ -21,6 +21,51 @@ function mat(color: number, rough = 0.75, metal = 0): THREE.MeshStandardMaterial
   return m;
 }
 
+/* ── Geometri havuzu ──
+   Şehir aynı ölçüdeki kutuyu/silindiri binlerce kez kuruyor: tek başına
+   0.7×0.45×0.7'lik kutudan 952, 0.35×0.45'lik pencere düzleminden 2138 adet
+   var. Her biri ayrı BufferGeometry olduğunda hepsi ayrı bir GPU tamponu
+   olarak yükleniyordu. Aynı parametreler aynı geometriyi döndürünce ~12.000
+   tahsis ~1.100'e iniyor; ayrıca örnekleme (InstancedMesh) ve birleştirme
+   için gereken ön koşul da bu.
+
+   Havuzdaki geometriler paylaşımlıdır: hiçbir yerde translate/scale/dispose
+   edilmemeleri gerekir. Bina silme akışı yalnızca grubu sahneden çıkarır,
+   dispose etmez — bu yüzden paylaşım güvenli. */
+const GEO_CACHE = new Map<string, THREE.BufferGeometry>();
+function pooled<T extends THREE.BufferGeometry>(key: string, make: () => T): T {
+  let g = GEO_CACHE.get(key) as T | undefined;
+  if (!g) {
+    g = make();
+    GEO_CACHE.set(key, g);
+  }
+  return g;
+}
+
+function boxGeo(w: number, h: number, d: number): THREE.BoxGeometry {
+  return pooled(`b${w},${h},${d}`, () => new THREE.BoxGeometry(w, h, d));
+}
+function cylGeo(rt: number, rb: number, h: number, seg = 10): THREE.CylinderGeometry {
+  return pooled(`c${rt},${rb},${h},${seg}`, () => new THREE.CylinderGeometry(rt, rb, h, seg));
+}
+function planeGeo(w: number, h: number): THREE.PlaneGeometry {
+  return pooled(`p${w},${h}`, () => new THREE.PlaneGeometry(w, h));
+}
+// küre ve koni bazı yerlerde dilim/kapak parametreleriyle de kuruluyor;
+// anahtar tüm argümanları kapsasın ki farklı varyantlar birbirine karışmasın
+function sphereGeo(r: number, ws = 12, hs = 10, ...rest: number[]): THREE.SphereGeometry {
+  return pooled(`s${r},${ws},${hs},${rest}`, () => new THREE.SphereGeometry(r, ws, hs, ...rest));
+}
+function coneGeo(r: number, h: number, seg = 10, ...rest: (number | boolean)[]): THREE.ConeGeometry {
+  return pooled(`n${r},${h},${seg},${rest}`, () => new THREE.ConeGeometry(r, h, seg, ...(rest as [])));
+}
+function circleGeo(r: number, seg = 16): THREE.CircleGeometry {
+  return pooled(`i${r},${seg}`, () => new THREE.CircleGeometry(r, seg));
+}
+function torusGeo(r: number, tube: number, rs: number, ts: number): THREE.TorusGeometry {
+  return pooled(`t${r},${tube},${rs},${ts}`, () => new THREE.TorusGeometry(r, tube, rs, ts));
+}
+
 function box(
   w: number,
   h: number,
@@ -32,7 +77,7 @@ function box(
   cast = false,
   receive = true,
 ): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+  const mesh = new THREE.Mesh(boxGeo(w, h, d), m);
   mesh.position.set(x, y, z);
   mesh.castShadow = cast;
   mesh.receiveShadow = receive;
@@ -51,7 +96,7 @@ function cyl(
   cast = false,
   receive = true,
 ): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), m);
+  const mesh = new THREE.Mesh(cylGeo(rt, rb, h, seg), m);
   mesh.position.set(x, y, z);
   mesh.castShadow = cast;
   mesh.receiveShadow = receive;
@@ -59,7 +104,7 @@ function cyl(
 }
 
 function planeY(w: number, d: number, m: THREE.Material, x: number, y: number, z: number): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, d), m);
+  const mesh = new THREE.Mesh(planeGeo(w, d), m);
   mesh.rotation.x = -Math.PI / 2;
   mesh.position.set(x, y, z);
   mesh.receiveShadow = true;
@@ -544,7 +589,7 @@ function addTurkishFlag(g: THREE.Group, bw: number, h: number) {
   const H = Math.min(h - 4, 3.8);
   const W = H * 1.5;
   const flag = new THREE.Mesh(
-    new THREE.PlaneGeometry(W, H),
+    planeGeo(W, H),
     new THREE.MeshStandardMaterial({
       map: makeTurkishFlagTexture(),
       side: THREE.DoubleSide,
@@ -592,7 +637,7 @@ function makeTurkishFlagVertTexture(): THREE.CanvasTexture {
 
 function addTurkishFlagFull(g: THREE.Group, bw: number, bd: number, h: number) {
   const flag = new THREE.Mesh(
-    new THREE.PlaneGeometry(bw * 0.96, h * 0.96),
+    planeGeo(bw * 0.96, h * 0.96),
     new THREE.MeshStandardMaterial({
       map: makeTurkishFlagVertTexture(),
       side: THREE.DoubleSide,
@@ -726,11 +771,11 @@ function addPlotFence(g: THREE.Group, r: { x0: number; x1: number; z0: number; z
   const signTex = new THREE.CanvasTexture(signCanvas);
   signTex.colorSpace = THREE.SRGBColorSpace;
   const signMat = new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.7 });
-  const signPlate = new THREE.Mesh(new THREE.PlaneGeometry(signW * 0.95, signH * 0.85), signMat);
+  const signPlate = new THREE.Mesh(planeGeo(signW * 0.95, signH * 0.85), signMat);
   signPlate.position.set(gapCx, gateH + 0.35, z0 - 0.07);
   signPlate.rotation.y = Math.PI;
   g.add(signPlate);
-  const signPlateBack = new THREE.Mesh(new THREE.PlaneGeometry(signW * 0.95, signH * 0.85), signMat);
+  const signPlateBack = new THREE.Mesh(planeGeo(signW * 0.95, signH * 0.85), signMat);
   signPlateBack.position.set(gapCx, gateH + 0.35, z0 + 0.07);
   g.add(signPlateBack);
 
@@ -1173,7 +1218,7 @@ export function makeCustomLamp(b: { id: string; x: number; z: number; face?: num
 
   g.add(cyl(0.08, 0.12, 4.0, pole, 0, 2.0, 0, 8));
   g.add(box(0.1, 0.1, 1.0, pole, 0, 3.95, 0.4, false, false));
-  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), head);
+  const bulb = new THREE.Mesh(sphereGeo(0.18, 12, 10), head);
   bulb.position.set(0, 3.85, 0.85);
   g.add(bulb);
 
@@ -1188,7 +1233,7 @@ export function makeCustomLamp(b: { id: string; x: number; z: number; face?: num
   g.add(pl);
 
   // Radial ground light pool
-  const lightPool = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), poolMat);
+  const lightPool = new THREE.Mesh(planeGeo(10, 10), poolMat);
   lightPool.rotation.x = -Math.PI / 2;
   lightPool.position.set(0, 0.04, 0.85);
   lightPool.visible = false;
@@ -1213,17 +1258,17 @@ export function makeCustomTree(b: { id: string; x: number; z: number; seed?: num
   if (isPine) {
     g.add(cyl(0.1, 0.15, 1.4, trunk, 0, 0.7, 0, 8));
     for (let i = 0; i < 3; i++) {
-      const c = new THREE.Mesh(new THREE.ConeGeometry(0.7 - i * 0.15, 1.2, 10), pine);
+      const c = new THREE.Mesh(coneGeo(0.7 - i * 0.15, 1.2, 10), pine);
       c.position.y = 1.35 + i * 0.65;
       c.castShadow = true;
       g.add(c);
     }
   } else {
     g.add(cyl(0.14, 0.18, 1.6, trunk, 0, 0.8, 0, 8));
-    const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.2, 12, 10), leafA);
+    const canopy = new THREE.Mesh(sphereGeo(1.2, 12, 10), leafA);
     canopy.position.y = 2.4;
     g.add(canopy);
-    const leaf = new THREE.Mesh(new THREE.SphereGeometry(1.0, 10, 8), leafB);
+    const leaf = new THREE.Mesh(sphereGeo(1.0, 10, 8), leafB);
     leaf.position.y = 2.0;
     g.add(leaf);
   }
@@ -1351,7 +1396,7 @@ export function makeGasStation(b: { id: string; x: number; z: number; w?: number
   // Ground Pad (24 wide x 28 deep) with Canvas Texture for Entry/Exit/Zebra/Parking
   const groundTex = makeGasStationGroundTexture();
   const groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.9 });
-  const pad = new THREE.Mesh(new THREE.PlaneGeometry(24, 28), groundMat);
+  const pad = new THREE.Mesh(planeGeo(24, 28), groundMat);
   pad.rotation.x = -Math.PI / 2;
   pad.position.set(0, 0.04, 0);
   pad.receiveShadow = true;
@@ -1490,7 +1535,7 @@ export function makeGasStation(b: { id: string; x: number; z: number; w?: number
   // front edge is at local z=12 (world z=7); main road near edge is world z=10.8 (local z=15.8)
   const srLen = 3.8;
   const srCenter = 12 + srLen / 2;
-  const sr = new THREE.Mesh(new THREE.PlaneGeometry(7, srLen), asphalt);
+  const sr = new THREE.Mesh(planeGeo(7, srLen), asphalt);
   sr.rotation.x = -Math.PI / 2;
   sr.position.set(0, 0.014, srCenter); // reaches the main road edge without overlapping its band
   sr.receiveShadow = true;
@@ -1612,18 +1657,18 @@ export function makeIceCreamShop(b: { id: string; x: number; z: number; w?: numb
   const coneGroup = new THREE.Group();
   coneGroup.position.set(0, h + 0.2, 0);
   // Waffle Cone (inverted cone)
-  const coneMesh = new THREE.Mesh(new THREE.ConeGeometry(0.8, 2.0, 14), waffleCone);
+  const coneMesh = new THREE.Mesh(coneGeo(0.8, 2.0, 14), waffleCone);
   coneMesh.rotation.x = Math.PI; // pointy end down
   coneMesh.position.y = 1.0;
   coneGroup.add(coneMesh);
   // 3 Scoops of Ice Cream
-  const s1 = new THREE.Mesh(new THREE.SphereGeometry(0.75, 16, 12), scoopPink);
+  const s1 = new THREE.Mesh(sphereGeo(0.75, 16, 12), scoopPink);
   s1.position.set(0, 2.1, 0);
   coneGroup.add(s1);
-  const s2 = new THREE.Mesh(new THREE.SphereGeometry(0.65, 16, 12), scoopMint);
+  const s2 = new THREE.Mesh(sphereGeo(0.65, 16, 12), scoopMint);
   s2.position.set(-0.35, 2.6, 0.2);
   coneGroup.add(s2);
-  const s3 = new THREE.Mesh(new THREE.SphereGeometry(0.6, 16, 12), scoopYellow);
+  const s3 = new THREE.Mesh(sphereGeo(0.6, 16, 12), scoopYellow);
   s3.position.set(0.3, 2.8, -0.1);
   coneGroup.add(s3);
   g.add(coneGroup);
@@ -2110,7 +2155,7 @@ function buildFarm(g: THREE.Group, r: { x0: number; x1: number; z0: number; z1: 
     for (let pz = patchZ - 6; pz <= patchZ + 6; pz += 4.5) {
       const pGrp = new THREE.Group();
       pGrp.position.set(px + (Math.sin(px * 3) * 0.8), 0.12, pz + (Math.cos(pz * 2) * 0.8));
-      const pMesh = new THREE.Mesh(new THREE.SphereGeometry(0.45, 10, 8), pumpkinMat);
+      const pMesh = new THREE.Mesh(sphereGeo(0.45, 10, 8), pumpkinMat);
       pMesh.scale.set(1.2, 0.9, 1.2);
       pMesh.castShadow = true;
       pGrp.add(pMesh);
@@ -2272,7 +2317,7 @@ function makeHorseModel(coatColor = 0x7a3e1d, maneColor = 0x1f1008, hasStar = tr
   const whiteMat = mat(0xffffff, 0.7);
 
   // 1. Muscular Torso & Barrel Chest
-  const bodyGeo = new THREE.SphereGeometry(0.68, 12, 10);
+  const bodyGeo = sphereGeo(0.68, 12, 10);
   bodyGeo.scale(1.7, 1.0, 0.95);
   const body = new THREE.Mesh(bodyGeo, coatMat);
   body.position.set(0, 1.55, 0);
@@ -2363,7 +2408,7 @@ function makeCowModel(x: number, z: number, ry: number): THREE.Group {
   const hoofMat = mat(0x222222, 0.85);
 
   // Curved realistic body
-  const bodyGeo = new THREE.SphereGeometry(0.85, 12, 10);
+  const bodyGeo = sphereGeo(0.85, 12, 10);
   bodyGeo.scale(1.6, 0.95, 0.92);
   const body = new THREE.Mesh(bodyGeo, bodyMat);
   body.position.set(0, 1.35, 0);
@@ -2422,7 +2467,7 @@ function makeSheepModel(x: number, z: number, ry: number): THREE.Group {
   const legMat = mat(0x282828, 0.85);
 
   // Ultra Fluffy Body (Multi-sphere cloud geometry)
-  const bodyCenter = new THREE.Mesh(new THREE.SphereGeometry(0.72, 10, 8), woolMat);
+  const bodyCenter = new THREE.Mesh(sphereGeo(0.72, 10, 8), woolMat);
   bodyCenter.scale.set(1.4, 0.95, 1.05);
   bodyCenter.position.set(0, 0.95, 0);
   bodyCenter.castShadow = true;
@@ -2435,7 +2480,7 @@ function makeSheepModel(x: number, z: number, ry: number): THREE.Group {
     [0.1, 1.2, 0.1, 0.45],
     [-0.3, 0.9, -0.4, 0.36],
   ] as const) {
-    const bump = new THREE.Mesh(new THREE.SphereGeometry(br, 8, 6), woolMat);
+    const bump = new THREE.Mesh(sphereGeo(br, 8, 6), woolMat);
     bump.position.set(bx, by, bz);
     sheep.add(bump);
   }
@@ -2469,7 +2514,7 @@ function makeChickenModel(x: number, z: number, ry: number): THREE.Group {
   const legMat = mat(0xFFA500, 0.75);
 
   // Plump Body
-  const bodyGeo = new THREE.SphereGeometry(0.32, 8, 6);
+  const bodyGeo = sphereGeo(0.32, 8, 6);
   bodyGeo.scale(1.25, 1.0, 0.9);
   const body = new THREE.Mesh(bodyGeo, bodyMat);
   body.position.set(0, 0.45, 0);
@@ -2481,7 +2526,7 @@ function makeChickenModel(x: number, z: number, ry: number): THREE.Group {
   chicken.add(box(0.35, 0.22, 0.06, mat(0xB85418, 0.85), 0, 0.48, -0.32));
 
   // Head & Neck
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), bodyMat);
+  const head = new THREE.Mesh(sphereGeo(0.16, 8, 6), bodyMat);
   head.position.set(0.35, 0.68, 0);
   head.castShadow = true;
   chicken.add(head);
@@ -2626,7 +2671,7 @@ function makeBuilding(lot: { x: number; z: number; w: number; d: number; face: n
   const signTex = new THREE.CanvasTexture(signC);
   signTex.colorSpace = THREE.SRGBColorSpace;
   const sign = new THREE.Mesh(
-    new THREE.PlaneGeometry(bw * 0.55, 0.55),
+    planeGeo(bw * 0.55, 0.55),
     new THREE.MeshStandardMaterial({
       map: signTex,
       roughness: 0.5,
@@ -2686,7 +2731,7 @@ function buildPark(g: THREE.Group, rand: () => number) {
   g.add(cyl(1.4, 1.5, 0.35, mat(0xb0bec5, 0.4, 0.3), -28 * S, 0.2, 40 * S, 24));
   g.add(cyl(0.9, 0.95, 0.5, mat(0x90a4ae, 0.4, 0.3), -28 * S, 0.55, 40 * S, 20));
   const water = new THREE.Mesh(
-    new THREE.CircleGeometry(1.2, 24),
+    circleGeo(1.2, 24),
     new THREE.MeshStandardMaterial({ color: 0x4fc3f7, transparent: true, opacity: 0.65, roughness: 0.15, metalness: 0.3 }),
   );
   water.rotation.x = -Math.PI / 2;
@@ -2740,7 +2785,7 @@ function buildStreetFurniture(g: THREE.Group, rand: () => number) {
     const lg = new THREE.Group();
     lg.add(cyl(0.07, 0.1, 3.8, pole, 0, 1.9, 0, 8));
     lg.add(box(0.08, 0.08, 0.85, pole, 0, 3.75, 0.35, false, false));
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), head);
+    const bulb = new THREE.Mesh(sphereGeo(0.16, 12, 10), head);
     bulb.position.set(0, 3.65, 0.75);
     lg.add(bulb);
     lg.position.set(x, 0, z);
@@ -2756,7 +2801,7 @@ function buildStreetFurniture(g: THREE.Group, rand: () => number) {
     g.add(pl);
 
     // Realistic radial gradient ground light pool — starts hidden (daytime)
-    const lightPool = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), poolMat);
+    const lightPool = new THREE.Mesh(planeGeo(10, 10), poolMat);
     lightPool.rotation.x = -Math.PI / 2;
     lightPool.position.set(x, 0.04, z + 0.75);
     lightPool.visible = false;
@@ -2860,22 +2905,22 @@ function buildTrees(g: THREE.Group, rand: () => number) {
     if (type === 1) {
       t.add(cyl(0.09, 0.13, 1.2, trunk, 0, 0.6, 0, 8));
       for (let i = 0; i < 3; i++) {
-        const c = new THREE.Mesh(new THREE.ConeGeometry(0.55 - i * 0.12, 1.0, 10), pine);
+        const c = new THREE.Mesh(coneGeo(0.55 - i * 0.12, 1.0, 10), pine);
         c.position.y = 1.15 + i * 0.55;
         c.castShadow = true;
         t.add(c);
       }
     } else {
       t.add(cyl(0.12, 0.16, 1.5, trunk, 0, 0.75, 0, 8));
-      const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.05, 12, 10), leafA);
+      const canopy = new THREE.Mesh(sphereGeo(1.05, 12, 10), leafA);
       canopy.position.y = 2.15;
       canopy.castShadow = true;
       t.add(canopy);
-      const c2 = new THREE.Mesh(new THREE.SphereGeometry(0.7, 10, 8), leafB);
+      const c2 = new THREE.Mesh(sphereGeo(0.7, 10, 8), leafB);
       c2.position.set(0.45, 1.7, 0.2);
       c2.castShadow = true;
       t.add(c2);
-      const c3 = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8), leafA);
+      const c3 = new THREE.Mesh(sphereGeo(0.55, 10, 8), leafA);
       c3.position.set(-0.4, 1.85, -0.25);
       c3.castShadow = true;
       t.add(c3);
@@ -3369,7 +3414,7 @@ function makeCarBox(color: number, kind = 0): THREE.Group {
 
     // 5-Spoke Star Geometry
     for (let sp = 0; sp < 5; sp++) {
-      const spoke = new THREE.Mesh(new THREE.BoxGeometry(wR * 0.65, 0.04, wW + 0.02), rimM);
+      const spoke = new THREE.Mesh(boxGeo(wR * 0.65, 0.04, wW + 0.02), rimM);
       spoke.rotation.y = (sp * Math.PI * 2) / 5;
       wheelGroup.add(spoke);
     }
@@ -3378,7 +3423,7 @@ function makeCarBox(color: number, kind = 0): THREE.Group {
     const disc = cyl(wR * 0.52, wR * 0.52, wW * 0.5, mat(0x64748b, 0.3, 0.8), 0, 0, 0, 10);
     disc.rotation.x = Math.PI / 2;
     wheelGroup.add(disc);
-    const caliper = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, wW + 0.015), caliperM);
+    const caliper = new THREE.Mesh(boxGeo(0.1, 0.08, wW + 0.015), caliperM);
     caliper.position.set(0.06, 0.06, 0);
     wheelGroup.add(caliper);
 
@@ -3494,7 +3539,7 @@ function makeBus(): THREE.Group {
     depthWrite: false,
   });
   for (const sz of [0.7, -0.7]) {
-    const beam = new THREE.Mesh(new THREE.ConeGeometry(0.8, 4.5, 14, 1, true), beamMat);
+    const beam = new THREE.Mesh(coneGeo(0.8, 4.5, 14, 1, true), beamMat);
     beam.rotation.z = Math.PI / 2;
     beam.position.set(4.7, 0.8, sz);
     g.add(beam);
@@ -3805,7 +3850,7 @@ function buildParkingLot(g: THREE.Group, anim: CityAnim) {
     arr.position.set(ax, 0.02, az);
     arr.rotation.y = rot;
     arr.add(planeY(0.2, 1.2, lineMat, 0, 0, 0));
-    const head = new THREE.Mesh(new THREE.ConeGeometry(0.35, 0.6, 3), lineMat);
+    const head = new THREE.Mesh(coneGeo(0.35, 0.6, 3), lineMat);
     head.rotation.x = -Math.PI / 2;
     head.position.set(0, 0, 0.7);
     arr.add(head);
@@ -3920,7 +3965,7 @@ function makePedestrian(seed: number, rand: () => number): THREE.Group {
     g.add(box(0.12, 0.48, 0.06, shirtM, 0.14, 1.2, 0.12)); // right lapel
   } else if (style === 3) {
     // Shirt collar
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.03, 6, 12), shirtM);
+    const collar = new THREE.Mesh(torusGeo(0.12, 0.03, 6, 12), shirtM);
     collar.rotation.x = Math.PI / 2;
     collar.position.set(0, 1.44, 0.02);
     g.add(collar);
@@ -3947,7 +3992,7 @@ function makePedestrian(seed: number, rand: () => number): THREE.Group {
     // Forearm / Skin
     arm.add(cyl(0.06, 0.055, 0.26, skinM, 0, -0.37, 0.02, 10));
     // Hand
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), skinM);
+    const hand = new THREE.Mesh(sphereGeo(0.065, 10, 8), skinM);
     hand.position.set(0, -0.52, 0.04);
     hand.scale.set(1, 1.2, 0.9);
     arm.add(hand);
@@ -3966,7 +4011,7 @@ function makePedestrian(seed: number, rand: () => number): THREE.Group {
   g.add(cyl(0.08, 0.09, 0.14, skinM, 0, 1.51, 0, 10));
 
   // Head base
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 16, 14), skinM);
+  const head = new THREE.Mesh(sphereGeo(0.19, 16, 14), skinM);
   head.position.set(0, 1.74, 0);
   head.scale.set(0.95, 1.05, 0.95);
   head.castShadow = true;
@@ -3974,14 +4019,14 @@ function makePedestrian(seed: number, rand: () => number): THREE.Group {
 
   // Ears
   for (const side of [-1, 1]) {
-    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), skinM);
+    const ear = new THREE.Mesh(sphereGeo(0.045, 8, 6), skinM);
     ear.position.set(side * 0.18, 1.74, 0);
     ear.scale.set(0.5, 1, 0.8);
     g.add(ear);
   }
 
   // Nose
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), skinM);
+  const nose = new THREE.Mesh(sphereGeo(0.035, 8, 6), skinM);
   nose.position.set(0, 1.72, 0.18);
   nose.scale.set(0.9, 0.8, 1.2);
   g.add(nose);
@@ -3989,71 +4034,71 @@ function makePedestrian(seed: number, rand: () => number): THREE.Group {
   // Stylized Expressive Eyes (Sclera + Pupil + Brow)
   for (const side of [-1, 1]) {
     // Sclera (white)
-    const eyeW = new THREE.Mesh(new THREE.PlaneGeometry(0.045, 0.05), mat(0xffffff, 0.5));
+    const eyeW = new THREE.Mesh(planeGeo(0.045, 0.05), mat(0xffffff, 0.5));
     eyeW.position.set(side * 0.065, 1.76, 0.185);
     g.add(eyeW);
     // Pupil (black)
-    const eyeP = new THREE.Mesh(new THREE.PlaneGeometry(0.025, 0.03), darkM);
+    const eyeP = new THREE.Mesh(planeGeo(0.025, 0.03), darkM);
     eyeP.position.set(side * 0.065, 1.76, 0.188);
     g.add(eyeP);
     // Eyebrow
-    const brow = new THREE.Mesh(new THREE.PlaneGeometry(0.05, 0.015), hairM);
+    const brow = new THREE.Mesh(planeGeo(0.05, 0.015), hairM);
     brow.position.set(side * 0.065, 1.81, 0.186);
     brow.rotation.z = side * -0.08;
     g.add(brow);
   }
 
   // Friendly Smile Line
-  const smile = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.018), mat(0xb71c1c, 0.7));
+  const smile = new THREE.Mesh(planeGeo(0.06, 0.018), mat(0xb71c1c, 0.7));
   smile.position.set(0, 1.66, 0.185);
   g.add(smile);
 
   // 5. Stylized 3D Hairstyles & Headwear
   if (style === 0) {
     // Trendy side-part / quiff with volume
-    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.205, 14, 10), hairM);
+    const hairCap = new THREE.Mesh(sphereGeo(0.205, 14, 10), hairM);
     hairCap.position.set(0, 1.78, -0.02);
     hairCap.scale.set(1.0, 1.05, 1.05);
     g.add(hairCap);
-    const quiff = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.18), hairM);
+    const quiff = new THREE.Mesh(boxGeo(0.24, 0.1, 0.18), hairM);
     quiff.position.set(0.04, 1.9, 0.06);
     quiff.rotation.z = -0.15;
     g.add(quiff);
   } else if (style === 1) {
     // Streetwear Beanie
     const beanieM = mat(shirt, 0.8);
-    const beanie = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 12), beanieM);
+    const beanie = new THREE.Mesh(sphereGeo(0.21, 14, 12), beanieM);
     beanie.position.set(0, 1.8, -0.02);
     beanie.scale.set(1.02, 1.2, 1.05);
     g.add(beanie);
-    const fold = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.035, 6, 16), beanieM);
+    const fold = new THREE.Mesh(torusGeo(0.19, 0.035, 6, 16), beanieM);
     fold.rotation.x = Math.PI / 2;
     fold.position.set(0, 1.78, 0);
     g.add(fold);
   } else if (style === 2) {
     // Modern Baseball Cap
     const capM = mat(shirt, 0.7);
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.205, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), capM);
+    const dome = new THREE.Mesh(sphereGeo(0.205, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), capM);
     dome.position.set(0, 1.78, 0);
     g.add(dome);
     // Bill
-    const bill = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.025, 0.16), capM);
+    const bill = new THREE.Mesh(boxGeo(0.22, 0.025, 0.16), capM);
     bill.position.set(0, 1.78, 0.18);
     bill.rotation.x = -0.1;
     g.add(bill);
   } else if (style === 3) {
     // Long hair / Ponytail
-    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.205, 14, 10), hairM);
+    const hairCap = new THREE.Mesh(sphereGeo(0.205, 14, 10), hairM);
     hairCap.position.set(0, 1.78, -0.02);
     g.add(hairCap);
     // Ponytail at back
-    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.35, 8), hairM);
+    const tail = new THREE.Mesh(coneGeo(0.08, 0.35, 8), hairM);
     tail.position.set(0, 1.62, -0.22);
     tail.rotation.x = -0.4;
     g.add(tail);
   } else {
     // Curly volume / Afro
-    const afro = new THREE.Mesh(new THREE.SphereGeometry(0.23, 12, 10), hairM);
+    const afro = new THREE.Mesh(sphereGeo(0.23, 12, 10), hairM);
     afro.position.set(0, 1.82, -0.01);
     afro.scale.set(1.12, 1.1, 1.12);
     g.add(afro);
@@ -4061,7 +4106,7 @@ function makePedestrian(seed: number, rand: () => number): THREE.Group {
 
   // 6. Contact Shadow
   const sh = new THREE.Mesh(
-    new THREE.CircleGeometry(0.32, 14),
+    circleGeo(0.32, 14),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25 }),
   );
   sh.rotation.x = -Math.PI / 2;
@@ -4182,7 +4227,7 @@ function buildSkyline(g: THREE.Group, rand: () => number) {
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         if (rand() > 0.55) continue;
-        const win = new THREE.Mesh(new THREE.PlaneGeometry(0.35, 0.45), winM);
+        const win = new THREE.Mesh(planeGeo(0.35, 0.45), winM);
         win.position.set(x - w / 2 + 0.5 + c * 0.85, 0.9 + r * 1.2, z + d / 2 + 0.02);
         g.add(win);
       }
@@ -4296,7 +4341,7 @@ function buildFootballField(g: THREE.Group) {
 
   // dark surround
   const surround = new THREE.Mesh(
-    new THREE.PlaneGeometry(LW + 14, WD + 14),
+    planeGeo(LW + 14, WD + 14),
     new THREE.MeshStandardMaterial({ color: 0x1f5e23, roughness: 1 }),
   );
   surround.rotation.x = -Math.PI / 2;
@@ -4306,7 +4351,7 @@ function buildFootballField(g: THREE.Group) {
 
   // pitch
   const pitch = new THREE.Mesh(
-    new THREE.PlaneGeometry(LW, WD),
+    planeGeo(LW, WD),
     new THREE.MeshStandardMaterial({ map: makePitchTexture(), roughness: 0.95 }),
   );
   pitch.rotation.x = -Math.PI / 2;
@@ -4328,11 +4373,11 @@ function buildFootballField(g: THREE.Group) {
     g.add(box(0.12, 0.12, gw, white, endX, gh, cz, false, false)); // front crossbar
     g.add(box(0.1, 0.1, gw, white, endX + outDir * gd, gh, cz, false, false)); // back crossbar
     const netM = new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, side: THREE.DoubleSide });
-    const back = new THREE.Mesh(new THREE.PlaneGeometry(gd, gh), netM);
+    const back = new THREE.Mesh(planeGeo(gd, gh), netM);
     back.position.set(endX + (outDir * gd) / 2, gh / 2, cz);
     back.rotation.y = Math.PI / 2;
     g.add(back);
-    const top = new THREE.Mesh(new THREE.PlaneGeometry(gw, gd), netM);
+    const top = new THREE.Mesh(planeGeo(gw, gd), netM);
     top.rotation.x = Math.PI / 2;
     top.position.set(endX + (outDir * gd) / 2, gh, cz);
     g.add(top);
@@ -4524,7 +4569,7 @@ function makeTrafficLight(face: "ns" | "ew"): { grp: THREE.Group; head: SigHead 
     const m = mat(color, 0.5);
     m.emissive = new THREE.Color(color);
     m.emissiveIntensity = 0.04;
-    const s = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), m);
+    const s = new THREE.Mesh(sphereGeo(0.2, 12, 10), m);
     s.position.set(0, y, 0);
     head.add(s);
     return m;
