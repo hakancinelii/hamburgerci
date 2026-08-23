@@ -4211,6 +4211,13 @@ function placePedestrians(g: THREE.Group, anim: CityAnim, rand: () => number) {
 
 function buildSkyline(g: THREE.Group, rand: () => number) {
   const colors = [0xd4c4b0, 0xc8b8a8, 0xb0c0c8, 0xc0b0a0, 0xa8b8b0, 0xd0c8bc, 0xcfc6b8, 0xb8a898];
+
+  // Silüetteki aydınlık pencereler tek bir örneklenmiş çizimde toplanıyor.
+  // Önceden her pencere ayrı bir mesh'ti: yalnızca bu döngüden 2138 çizim
+  // çağrısı çıkıyordu, üstelik hepsi aynı 0.35×0.45 düzlemi çiziyordu.
+  const winPos: number[] = [];
+  const winTint: THREE.Color[] = [];
+
   for (let i = 0; i < 40; i++) {
     const w = 4 + rand() * 6;
     const h = 8 + rand() * 22;
@@ -4219,20 +4226,44 @@ function buildSkyline(g: THREE.Group, rand: () => number) {
     const z = -55 * S - rand() * 20 * S * 0.4;
     const b = box(w, h, d, mat(colors[i % colors.length], 0.92), x, h / 2, z, false, true);
     g.add(b);
-    const winM = mat(0xffe8a0, 0.35);
-    winM.emissive = new THREE.Color(0xffcc66);
-    winM.emissiveIntensity = 0.2 + rand() * 0.4;
+    // Bina başına parlaklık farkı: eskiden paylaşımlı materyalin
+    // emissiveIntensity'si üzerine yazılıyordu, yani son binanın değeri
+    // hepsine uygulanıyor ve varyasyon tamamen kayboluyordu. Artık fark
+    // örnek renginde taşınıyor.
+    const shade = 0.78 + rand() * 0.34;
     const rows = Math.floor(h / 1.3);
     const cols = Math.floor(w / 0.9);
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         if (rand() > 0.55) continue;
-        const win = new THREE.Mesh(planeGeo(0.35, 0.45), winM);
-        win.position.set(x - w / 2 + 0.5 + c * 0.85, 0.9 + r * 1.2, z + d / 2 + 0.02);
-        g.add(win);
+        winPos.push(x - w / 2 + 0.5 + c * 0.85, 0.9 + r * 1.2, z + d / 2 + 0.02);
+        winTint.push(new THREE.Color(shade, shade * 0.97, shade * 0.9));
       }
     }
   }
+
+  if (winPos.length) {
+    const count = winPos.length / 3;
+    const winMat = new THREE.MeshStandardMaterial({
+      color: 0xffe8a0,
+      roughness: 0.35,
+      emissive: new THREE.Color(0xffcc66),
+      emissiveIntensity: 0.3,
+    });
+    const windows = new THREE.InstancedMesh(planeGeo(0.35, 0.45), winMat, count);
+    const m4 = new THREE.Matrix4();
+    for (let i = 0; i < count; i++) {
+      m4.makeTranslation(winPos[i * 3], winPos[i * 3 + 1], winPos[i * 3 + 2]);
+      windows.setMatrixAt(i, m4);
+      windows.setColorAt(i, winTint[i]);
+    }
+    windows.instanceMatrix.needsUpdate = true;
+    if (windows.instanceColor) windows.instanceColor.needsUpdate = true;
+    windows.castShadow = false;
+    windows.receiveShadow = false;
+    g.add(windows);
+  }
+
   for (let i = 0; i < 28; i++) {
     const w = 4 + rand() * 5;
     const h = 7 + rand() * 18;
