@@ -32,12 +32,16 @@
       <div class="chip money"><span class="cl">KASA</span><span class="cv"><span id="hud-money">0</span> ₺</span></div>
       <div class="chip"><span class="cl">İTİBAR</span><span class="cv" id="hud-rep">3.0</span></div>
       <div class="chip"><span class="cl">GÖREV</span><span class="cv" id="hud-quest">0/8</span></div>
+      <div class="chip" id="hud-fuel-chip" style="display:none;"><span class="cl">⛽ YAKIT</span><span class="cv" id="hud-fuel">60/60 L</span></div>
+      <div class="chip profile" id="hud-profile-chip" style="cursor:pointer;" title="Profil ve Varlıklarını Gör"><span class="cl">𝕏 HESAP</span><span class="cv" id="hud-user-name">@misafir</span></div>
       <div class="chip stock" id="stock-chips"></div>
       <div class="spacer"></div>
+      <button class="btn warn" id="btn-admin" style="display:none;" type="button">👑 Yönetim</button>
       <button class="btn" id="btn-open" type="button">Açık</button>
       <button class="btn warn" id="btn-order" type="button">Malzeme</button>
       <button class="btn primary" id="btn-shop" type="button">Yükselt</button>
       <button class="btn" id="btn-office" type="button">Ofis</button>
+      <button class="btn good" id="btn-portfolio" type="button">💼 Portföy</button>
       <button class="btn" id="btn-editor" type="button" title="Şehir ve Bina Düzenleme">🏗️ İmar</button>
     </div>
 
@@ -60,6 +64,62 @@
         <button class="btn danger" id="btn-trash" type="button">Çöpe At</button>
         <button class="btn good" id="btn-serve" type="button" disabled>SERVİS ET</button>
         <button class="btn" id="btn-dismiss" type="button">Gönder</button>
+      </div>
+    </div>
+
+    <div id="gas-panel" class="panel">
+      <div class="panel-head" id="gas-drag">
+        <div>
+          <div class="dlabel">⛽ POMPA KONTROL <span class="drag-hint">⠿ sürükle</span></div>
+          <div id="gas-title" class="svc-title">POMPA #1</div>
+        </div>
+        <div class="patience-wrap">
+          <div class="patience-bar"><div id="gas-patience" style="width: 100%;"></div></div>
+          <span id="gas-mood">😊</span>
+        </div>
+      </div>
+      
+      <div style="background:#fff; border:1.5px solid var(--line); border-radius:var(--r-sm); padding:12px; margin-bottom:12px;">
+        <div style="display:flex; justify-content:space-between; margin-bottom:8px; font-weight:700;">
+          <span>Talep Edilen Yakıt:</span>
+          <span id="gas-demand-fuel" style="color:var(--muted);">—</span>
+        </div>
+        <div style="display:flex; justify-content:space-between; font-weight:700;">
+          <span>İstenen Miktar:</span>
+          <span id="gas-demand-litres" style="color:var(--muted);">—</span>
+        </div>
+      </div>
+
+      <div class="build-label">YAKIT TABANCASI SEÇİN</div>
+      <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:8px; margin-bottom:12px;" id="gas-fuel-grid">
+        <button class="btn" data-fuel="benzin95" style="border-left:5px solid #4caf50; font-weight:700; text-align:left; padding:8px 10px;">🟢 Benzin 95 (42₺)</button>
+        <button class="btn" data-fuel="benzin97" style="border-left:5px solid #2196f3; font-weight:700; text-align:left; padding:8px 10px;">🔵 Benzin 97 (45₺)</button>
+        <button class="btn" data-fuel="dizel" style="border-left:5px solid #ffc107; font-weight:700; text-align:left; padding:8px 10px;">🟡 Dizel (38₺)</button>
+        <button class="btn" data-fuel="lpg" style="border-left:5px solid #f44336; font-weight:700; text-align:left; padding:8px 10px;">🔴 LPG (18₺)</button>
+      </div>
+
+      <!-- Real-time pump counter styling -->
+      <div style="background:#222; color:#0f0; font-family:ui-monospace, monospace; border-radius:8px; padding:16px; text-align:center; box-shadow:inset 0 0 10px #000; border:2px solid #444; margin-bottom:14px;">
+        <div style="font-size:10px; color:#888; letter-spacing:0.1em; margin-bottom:4px; font-weight:bold;">LİTRE</div>
+        <div id="pump-litres" style="font-size:36px; font-weight:bold; letter-spacing:0.05em; line-height:1;">00.00</div>
+        
+        <div style="width:100%; height:1px; background:#444; margin:10px 0;"></div>
+        
+        <div style="display:flex; justify-content:space-around;">
+          <div>
+            <div style="font-size:9px; color:#888; font-weight:bold;">₺ / LİTRE</div>
+            <div id="pump-rate" style="font-size:16px; font-weight:bold; color:#ffb74d;">0.00</div>
+          </div>
+          <div>
+            <div style="font-size:9px; color:#888; font-weight:bold;">TUTAR (₺)</div>
+            <div id="pump-price" style="font-size:20px; font-weight:bold; color:#4caf50;">0.00</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <button class="btn danger" id="btn-gas-cancel" type="button" style="flex:1;">İptal</button>
+        <button class="btn good" id="btn-gas-start" type="button" style="flex:2; font-weight:800;" disabled>DOLDURMAYA BAŞLA</button>
       </div>
     </div>
 
@@ -88,6 +148,13 @@
       </div>
     </div>
 
+    <div class="backdrop" id="modal-portfolio">
+      <div class="modal">
+        <div class="mhead"><h3>💼 İşletmelerim</h3><button class="mclose" data-close="modal-portfolio" type="button">✕</button></div>
+        <div class="mbody" id="portfolio-body"></div>
+      </div>
+    </div>
+
     <div class="backdrop" id="modal-dayend">
       <div class="modal slim">
         <div class="mhead"><h3 id="dayend-title">Gün Bitti</h3></div>
@@ -98,18 +165,75 @@
       </div>
     </div>
 
+    <div class="backdrop" id="modal-refuel">
+      <div class="modal slim">
+        <div class="mhead"><h3>⛽ Yakıt Al</h3><button class="mclose" data-close="modal-refuel" type="button">✕</button></div>
+        <div class="mbody center">
+          <p id="refuel-info" style="margin-bottom:8px;color:#aaa;font-size:13px;"></p>
+          <p style="margin-bottom:12px;font-size:13px;">Litre başına <strong style="color:#4caf50;">2 ₺</strong></p>
+          <div style="display:flex;align-items:center;gap:10px;justify-content:center;">
+            <label for="refuel-amount" style="font-weight:600;">Litre:</label>
+            <input type="number" id="refuel-amount" min="1" max="60" value="10"
+              style="width:70px;padding:6px 8px;border-radius:6px;border:1px solid #555;background:#222;color:#fff;font-size:15px;text-align:center;" />
+          </div>
+          <p style="margin-top:10px;font-size:18px;font-weight:700;">Toplam: <span id="refuel-cost" style="color:#4caf50;">20 ₺</span></p>
+        </div>
+        <div class="mfoot">
+          <button class="btn good" id="btn-refuel-confirm" type="button">Satın Al</button>
+          <button class="btn" data-close="modal-refuel" type="button">İptal</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="backdrop" id="modal-profile">
+      <div class="modal">
+        <div class="mhead"><h3>👤 Oyuncu Profili & Varlıklarım</h3><button class="mclose" data-close="modal-profile" type="button">✕</button></div>
+        <div class="mbody" id="profile-body"></div>
+      </div>
+    </div>
+
+    <div class="backdrop" id="modal-admin">
+      <div class="modal" style="max-width: 720px; width: 95%;">
+        <div class="mhead"><h3>👑 godoman — Süper Yönetici Paneli</h3><button class="mclose" data-close="modal-admin" type="button">✕</button></div>
+        <div class="mbody" id="admin-body"></div>
+      </div>
+    </div>
+
     <div class="backdrop show" id="modal-menu">
-      <div class="modal slim menu">
+      <div class="modal slim menu auth-modal">
         <div class="menu-hero">
-          <div class="menu-bun"></div>
+          <div class="x-badge-icon">𝕏</div>
           <h1>HAMBURGERCİ</h1>
-          <p>Dükkânını aç, siparişleri zamanında hazırla, imparatorluğunu büyüt.</p>
-          <p style="font-size:11px;color:#aaa;margin-top:6px;">🚗 Araç sür · ⚽ Futbol oyna · 🏗️ Şehir keşfet</p>
+          <p>X.com hesabınla katıl, işletmelerini kur, imparatorluğunu yönet!</p>
         </div>
-        <div class="mfoot" style="flex-direction:column;gap:8px;">
-          <button class="btn good big" id="btn-start" type="button">OYNA</button>
-          <button class="btn big" id="btn-install" type="button" style="display:none;">💻 Masaüstüne Ekle</button>
+
+        <div class="auth-tabs">
+          <button class="auth-tab active" id="tab-btn-register" type="button">Kayıt Ol</button>
+          <button class="auth-tab" id="tab-btn-login" type="button">Giriş Yap</button>
         </div>
+
+        <form id="auth-form" class="auth-form" onsubmit="return false;">
+          <div class="auth-field">
+            <label for="auth-username">𝕏 Kullanıcı Adı:</label>
+            <div class="input-with-prefix">
+              <span class="input-prefix">@</span>
+              <input type="text" id="auth-username" placeholder="kullanici_adi" autocomplete="username" required />
+            </div>
+          </div>
+
+          <div class="auth-field">
+            <label for="auth-password">Şifre:</label>
+            <input type="password" id="auth-password" placeholder="••••••" autocomplete="current-password" required />
+            <div class="auth-hint">🔒 bunu unutma sana soracağım :)</div>
+          </div>
+
+          <div id="auth-error" class="auth-error" style="display:none;"></div>
+
+          <div class="mfoot" style="flex-direction:column;gap:8px;padding:0;margin-top:14px;">
+            <button class="btn good big flex-btn" id="btn-auth-submit" type="submit">𝕏 Kayıt Ol & Başla</button>
+            <button class="btn link-btn" id="btn-guest-play" type="button">Misafir Olarak Devam Et →</button>
+          </div>
+        </form>
       </div>
     </div>
 
@@ -143,6 +267,9 @@
       </button>
       <button class="bnav-item" id="bnav-football" type="button">
         <span class="bnav-icon">⚽</span>Futbol
+      </button>
+      <button class="bnav-item" id="bnav-night" type="button">
+        <span class="bnav-icon">🌙</span>Gece
       </button>
     </nav>
 
@@ -184,6 +311,26 @@
             <span class="parking-cap-value" id="parking-cap-label">8 araç</span>
           </div>
           <button class="btn parking-btn full-btn" id="btn-parking-add" type="button">🅿️ Otopark Yerleştir</button>
+        </div>
+
+        <div class="editor-divider"></div>
+
+        <div class="editor-props-section">
+          <div class="editor-row-label">💡 AYDINLATMA & 🌳 AĞAÇ EKLE</div>
+          <div class="editor-props-grid">
+            <button class="btn prop-btn" id="btn-lamp-add" type="button">💡 Sokak Lambası</button>
+            <button class="btn prop-btn" id="btn-tree-oak-add" type="button">🌳 Meşe Ağacı</button>
+            <button class="btn prop-btn" id="btn-tree-pine-add" type="button">🌲 Çam Ağacı</button>
+          </div>
+        </div>
+
+        <div class="editor-divider"></div>
+
+        <div class="editor-props-section">
+          <div class="editor-row-label">⛽ BENZİN İSTASYONU</div>
+          <div class="editor-props-grid">
+            <button class="btn prop-btn good" id="btn-gas-station-add" type="button" style="grid-column: span 3;">⛽ Benzin İstasyonu Yerleştir</button>
+          </div>
         </div>
 
         <div class="editor-divider"></div>

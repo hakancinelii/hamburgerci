@@ -901,3 +901,413 @@ html, body {
 .parking-btn:active {
   transform: scale(0.96);
 }
+
+/* ── Lamp & Tree Prop Buttons ── */
+
+.editor-props-section {
+  margin-bottom: 4px;
+}
+
+.editor-props-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.prop-btn {
+  padding: 8px 4px;
+  font-size: 10px;
+  font-weight: 800;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background: var(--paper);
+  color: var(--ink);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  transition: transform 0.1s, background 0.15s, border-color 0.15s;
+}
+.prop-btn:hover {
+  background: #fff;
+  border-color: #66bb6a;
+  transform: translateY(-1px);
+}
+.prop-btn:active {
+  transform: scale(0.95);
+}
+#btn-lamp-add {
+  background: #fff9c4;
+  border-color: #fbc02d;
+  color: #f57f17;
+}
+#btn-tree-oak-add {
+  background: #e8f5e9;
+  border-color: #81c784;
+  color: #2e7d32;
+}
+#btn-tree-pine-add {
+  background: #e0f2f1;
+  border-color: #4db6ac;
+  color: #00695c;
+}
+
+/* ── Portfolio / Multi-Business Modal ── */
+.portfolio-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.portfolio-card {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: relative;
+  transition: transform 0.15s, border-color 0.2s, background 0.2s;
+}
+
+.portfolio-card:hover {
+  border-color: var(--primary);
+  background: rgba(255, 255, 255, 0.08);
+  transform: translateY(-2px);
+}
+
+.portfolio-card.active-biz {
+  border: 2px solid #4caf50;
+  background: rgba(76, 175, 80, 0.1);
+  box-shadow: 0 0 15px rgba(76, 175, 80, 0.2);
+}
+
+.portfolio-card.locked {
+  opacity: 0.8;
+  filter: grayscale(0.2);
+}
+
+.portfolio-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.portfolio-title {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.portfolio-badge {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 20px;
+  text-transform: uppercase;
+}
+
+.badge-active {
+  background: #2e7d32;
+  color: #fff;
+}
+
+.badge-passive {
+  background: #0288d1;
+  color: #fff;
+}
+
+.badge-locked {
+  background: #616161;
+  color: #eee;
+}
+
+.portfolio-info {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--sub);
+  background: rgba(0, 0, 0, 0.2);
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+
+.portfolio-info span strong {
+  color: #ffb74d;
+}
+
+.portfolio-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.portfolio-actions .btn {
+  flex: 1;
+  font-size: 12px;
+  padding: 8px;
+}
+
+/* ── X.com Auth & Menu Styles ── */
+.auth-modal {
+  max-width: 400px !important;
+  border: 1px solid rgba(255, 255, 255, 0.15) !important;
+}
+
+.x-badge-icon {
+  width: 52px;
+  height: 52px;
+  background: #000;
+  color: #fff;
+  border: 2px solid #333;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+  font-weight: 900;
+  margin: 0 auto 12px;
+  box-shadow: 0 0 20px rgba(255, 255, 255, 0.15);
+}
+
+.auth-tabs {
+  display: flex;
+  background: rgba(0, 0, 0, 0.3);
+  padding: 4px;
+  border-radius: 10px;
+  margin-bottom: 16px;
+  gap: 4px;
+}
+
+.auth-tab {
+  flex: 1;
+  background: transparent;
+  border: none;
+  color: #888;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.auth-tab.active {
+  background: rgba(255, 255, 255, 0.15);
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: left;
+}
+
+.auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.auth-field label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ccc;
+}
+
+.input-with-prefix {
+  display: flex;
+  align-items: center;
+  background: rgba(0, 0, 0, 0.4);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.input-prefix {
+  padding: 0 10px;
+  color: #777;
+  font-weight: 800;
+  font-size: 15px;
+}
+
+.input-with-prefix input {
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding-left: 0 !important;
+}
+
+.auth-field input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background: rgba(0, 0, 0, 0.4);
+  color: #fff;
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.auth-field input:focus {
+  border-color: #1d9bf0;
+}
+
+.auth-hint {
+  font-size: 11.5px;
+  font-style: italic;
+  font-weight: 600;
+  color: #ffb74d;
+  margin-top: 2px;
+  letter-spacing: 0.2px;
+}
+
+.auth-error {
+  background: rgba(244, 67, 54, 0.15);
+  border: 1px solid #f44336;
+  color: #ff8a80;
+  font-size: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  text-align: center;
+}
+
+.link-btn {
+  background: transparent;
+  border: none;
+  color: #888;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 6px;
+  transition: color 0.2s;
+}
+
+.link-btn:hover {
+  color: #fff;
+  text-decoration: underline;
+}
+
+/* ── Profile & Admin Modals ── */
+.profile-card-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--edge);
+  margin-bottom: 14px;
+}
+
+.profile-avatar {
+  width: 52px;
+  height: 52px;
+  background: linear-gradient(135deg, #1d9bf0, #0d47a1);
+  color: #fff;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  font-weight: 900;
+  box-shadow: 0 4px 12px rgba(29, 155, 240, 0.3);
+}
+
+.profile-handle {
+  font-size: 18px;
+  font-weight: 800;
+  color: #fff;
+}
+
+.profile-role-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 12px;
+  background: #2e7d32;
+  color: #fff;
+  margin-top: 4px;
+}
+
+.profile-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.profile-stat-box {
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 10px;
+  text-align: center;
+}
+
+.profile-stat-val {
+  font-size: 18px;
+  font-weight: 800;
+  color: #4caf50;
+}
+
+.profile-stat-lbl {
+  font-size: 11px;
+  color: var(--sub);
+  margin-top: 2px;
+}
+
+/* ── Admin Dashboard Table ── */
+.admin-table-wrap {
+  overflow-x: auto;
+  margin-top: 10px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+}
+
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  text-align: left;
+}
+
+.admin-table th {
+  background: rgba(255, 255, 255, 0.08);
+  padding: 10px;
+  color: #ccc;
+  font-weight: 700;
+  border-bottom: 1px solid var(--edge);
+}
+
+.admin-table td {
+  padding: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  color: #eee;
+}
+
+.admin-table tr:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.admin-status-pill {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.status-active {
+  background: #2e7d32;
+  color: #fff;
+}
+
+.status-banned {
+  background: #c62828;
+  color: #fff;
+}

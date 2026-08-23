@@ -14,8 +14,12 @@ import {
   rotateBuildingById,
   addCustomBuilding,
   addCustomParkingLot,
+  addCustomLamp,
+  addCustomTree,
+  addCustomGasStation,
   resetCityBuildings,
   type BuildingInfo,
+  setCityNightMode,
 } from "./city";
 import * as sfx from "./audio";
 
@@ -181,16 +185,28 @@ export class ShopScene {
   burgerRoot = new THREE.Group();
   prepLight: THREE.PointLight;
   neonLight: THREE.PointLight;
+  ambientLight!: THREE.AmbientLight;
+  hemiLight!: THREE.HemisphereLight;
+  sunLight!: THREE.DirectionalLight;
+  fillLight!: THREE.DirectionalLight;
+  warmLight!: THREE.PointLight;
+  coolLight!: THREE.PointLight;
+  starsGroup: THREE.Points | null = null;
+  moonGroup: THREE.Group | null = null;
+  nightMode = false;
+  nightBtn: HTMLButtonElement | null = null;
   raycaster = new THREE.Raycaster();
   pointer = new THREE.Vector2();
   animT = 0;
   onCustomerClick: ((id: number) => void) | null = null;
+  gasStationCars = new Map<number, THREE.Group>();
+  onPumpClick: ((id: number) => void) | null = null;
   steamParticles: THREE.Points | null = null;
   camBase = new THREE.Vector3(0, 14, 26);
   camTarget = new THREE.Vector3(0, 1.2, -0.5);
   zoom = 1;
   minZoom = 0.35;
-  maxZoom = 6;
+  maxZoom = 15;
   // orbit camera state (azimuth + elevation around camTarget)
   camAzimuth = 0;
   camElevation = 0.45;
@@ -215,6 +231,14 @@ export class ShopScene {
   private vz = 0;
   private driveHud: HTMLElement | null = null;
   private driveBtn: HTMLButtonElement | null = null;
+  // ── Fuel system ──
+  private playerFuel = 60;
+  private playerFuelCapacity = 60;
+  private fuelHudEl: HTMLElement | null = null;
+  private refuelBtnEl: HTMLElement | null = null;
+  private nearGasStation = false;
+  private gameState: GameState | null = null;
+  private fuelEmptyToastShown = false;
   hover = new THREE.Vector2();
   private audioCtx: AudioContext | null = null;
   private musicGain: GainNode | null = null;
@@ -275,7 +299,7 @@ export class ShopScene {
     this.scene.background = new THREE.Color(KASABA.sky.day);
     this.scene.fog = new THREE.FogExp2(KASABA.sky.day, 0.0022);
 
-    this.camera = new THREE.PerspectiveCamera(38, 1, 0.5, 900);
+    this.camera = new THREE.PerspectiveCamera(38, 1, 0.5, 2000);
     this.camera.position.copy(this.camBase);
     this.camera.lookAt(this.camTarget);
 
@@ -283,9 +307,9 @@ export class ShopScene {
       antialias: true,
       powerPreference: "high-performance",
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -320,6 +344,7 @@ export class ShopScene {
       if (k === "c" && !e.repeat) this.toggleDrive();
       if (k === "f" && !e.repeat) this.toggleFootball();
       if (k === "b" && !e.repeat) this.togglePayment();
+      if (k === "n" && !e.repeat) this.toggleNight();
       if (k === "escape") this.exitDrive();
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.key.toLowerCase()));
@@ -329,6 +354,7 @@ export class ShopScene {
     this.setupAudio(container);
     this.setupFootball(container);
     this.setupPayment(container);
+    this.setupNightMode(container);
     this.setupJoystick();
     this.setupMobileActionButtons();
   }
@@ -487,6 +513,7 @@ export class ShopScene {
     this.shopDressing();
     this.outdoorProps();
     this.makeSteam();
+    this.makeNightSky();
     // the main avenue in front of the shop is named after Atatürk
     this.makeStreetSign("Mustafa Kemal Atatürk Caddesi", 8.5, 11.5);
   }
@@ -702,11 +729,28 @@ export class ShopScene {
     hud.textContent = "Sürüş modu  •  W A S D / Ok tuşları  •  C ile çık";
     container.appendChild(hud);
     this.driveHud = hud;
+
+    // Fuel gauge: use the chip in the HUD bar
+    this.fuelHudEl = document.getElementById("hud-fuel-chip");
+
+    // Refuel button (visible near gas station)
+    const refBtn = document.createElement("button");
+    refBtn.textContent = "⛽ Yakıt Al (F)";
+    refBtn.style.cssText =
+      "position:fixed;right:10px;bottom:220px;z-index:200;padding:9px 14px;cursor:pointer;" +
+      "font:bold 14px ui-monospace,monospace;border-radius:8px;border:1px solid #4caf50;" +
+      "background:linear-gradient(135deg,#1b5e20,#2e7d32);color:#c8e6c9;display:none;" +
+      "box-shadow:0 2px 8px rgba(0,0,0,0.4);";
+    refBtn.addEventListener("click", () => { this.openRefuelModal(); refBtn.blur(); });
+    container.appendChild(refBtn);
+    this.refuelBtnEl = refBtn;
   }
 
   toggleDrive() {
     this.driveMode = !this.driveMode;
     if (this.driveHud) this.driveHud.style.display = this.driveMode ? "block" : "none";
+    if (this.fuelHudEl) this.fuelHudEl.style.display = this.driveMode ? "block" : "none";
+    if (!this.driveMode && this.refuelBtnEl) this.refuelBtnEl.style.display = "none";
     if (this.driveBtn) this.driveBtn.textContent = this.driveMode ? "Bırak (C)" : "Sür (C)";
     if (this.driveMode && this.playerCar) {
       this.camTarget.set(this.playerCar.position.x, 1.2, this.playerCar.position.z);
@@ -724,6 +768,8 @@ export class ShopScene {
     if (!this.driveMode) return;
     this.driveMode = false;
     if (this.driveHud) this.driveHud.style.display = "none";
+    if (this.fuelHudEl) this.fuelHudEl.style.display = "none";
+    if (this.refuelBtnEl) this.refuelBtnEl.style.display = "none";
     if (this.driveBtn) this.driveBtn.textContent = "Sür (C)";
     this.updateMobileControlsVisibility();
   }
@@ -732,11 +778,76 @@ export class ShopScene {
     this.exitDrive();
   }
 
+  // ── Fuel: refuel modal ──
+  private openRefuelModal() {
+    const modal = document.getElementById("modal-refuel");
+    if (!modal) return;
+    modal.classList.add("show");
+    const needed = Math.ceil(this.playerFuelCapacity - this.playerFuel);
+    const infoEl = document.getElementById("refuel-info");
+    if (infoEl) infoEl.textContent = `Mevcut: ${this.playerFuel.toFixed(1)}L / ${this.playerFuelCapacity}L`;
+    const inputEl = document.getElementById("refuel-amount") as HTMLInputElement | null;
+    if (inputEl) {
+      inputEl.max = String(needed);
+      inputEl.value = String(Math.min(10, needed));
+      inputEl.oninput = () => this.updateRefuelCost();
+    }
+    this.updateRefuelCost();
+  }
+
+  private updateRefuelCost() {
+    const inputEl = document.getElementById("refuel-amount") as HTMLInputElement | null;
+    const costEl = document.getElementById("refuel-cost");
+    if (inputEl && costEl) {
+      const litres = Math.max(0, parseInt(inputEl.value) || 0);
+      costEl.textContent = `${litres * 2} ₺`;
+    }
+  }
+
+  doRefuel() {
+    const inputEl = document.getElementById("refuel-amount") as HTMLInputElement | null;
+    if (!inputEl || !this.gameState) return;
+    const needed = this.playerFuelCapacity - this.playerFuel;
+    const litres = Math.max(0, Math.min(parseInt(inputEl.value) || 0, Math.ceil(needed)));
+    if (litres <= 0) return;
+    const cost = litres * 2;
+    if (this.gameState.money < cost) {
+      const toasts = document.getElementById("toasts");
+      if (toasts) {
+        const el = document.createElement("div");
+        el.className = "toast bad";
+        el.textContent = "Yetersiz bakiye!";
+        toasts.appendChild(el);
+        setTimeout(() => el.remove(), 3000);
+      }
+      return;
+    }
+    this.gameState.money -= cost;
+    this.playerFuel = Math.min(this.playerFuelCapacity, this.playerFuel + litres);
+    this.fuelEmptyToastShown = false;
+    const modal = document.getElementById("modal-refuel");
+    if (modal) modal.classList.remove("show");
+    const toasts = document.getElementById("toasts");
+    if (toasts) {
+      const el = document.createElement("div");
+      el.className = "toast good";
+      el.textContent = `⛽ ${litres}L yakıt alındı! (-${cost} ₺)`;
+      toasts.appendChild(el);
+      setTimeout(() => el.remove(), 3000);
+    }
+    const moneyEl = document.getElementById("hud-money");
+    if (moneyEl) moneyEl.textContent = String(this.gameState.money);
+  }
+
   editorMode = false;
   selectedBuildingId: string | null = null;
   selectionBox: THREE.BoxHelper | null = null;
   addingBuildingMode = false;
   addingParkingMode = false;
+  addingLampMode = false;
+  addingTreeMode = false;
+  addingGasStationMode = false;
+  selectedTreeType = 0;
   parkingCapacity = 8;
   onBuildingSelect: ((bldg: BuildingInfo | null) => void) | null = null;
 
@@ -745,6 +856,10 @@ export class ShopScene {
     if (!this.editorMode) {
       this.clearBuildingSelection();
       this.addingBuildingMode = false;
+      this.addingParkingMode = false;
+      this.addingLampMode = false;
+      this.addingTreeMode = false;
+      this.addingGasStationMode = false;
     }
     const panel = document.getElementById("editor-panel");
     if (panel) panel.style.display = this.editorMode ? "block" : "none";
@@ -835,6 +950,34 @@ export class ShopScene {
     }
   }
 
+  addLampAt(x: number, z: number) {
+    if (!this.cityAnim) return;
+    const b = addCustomLamp(this.cityAnim, x, z);
+    if (b) {
+      this.selectBuilding(b.id);
+      sfx.playAdd();
+      if (this.nightMode) setCityNightMode(this.cityAnim, true);
+    }
+  }
+
+  addTreeAt(x: number, z: number, treeType = 0) {
+    if (!this.cityAnim) return;
+    const b = addCustomTree(this.cityAnim, x, z, treeType);
+    if (b) {
+      this.selectBuilding(b.id);
+      sfx.playAdd();
+    }
+  }
+
+  addGasStationAt(x: number, z: number) {
+    if (!this.cityAnim) return;
+    const b = addCustomGasStation(this.cityAnim, x, z);
+    if (b) {
+      this.selectBuilding(b.id);
+      sfx.playAdd();
+    }
+  }
+
   resetCityLayout() {
     if (!this.cityAnim) return;
     resetCityBuildings(this.cityAnim);
@@ -853,6 +996,7 @@ export class ShopScene {
     if (this.keys.has("w") || this.keys.has("arrowup")) throttle += 1;
     if (this.keys.has("s") || this.keys.has("arrowdown")) throttle -= 1;
     if (Math.abs(this.joystickY) > 0.15) throttle += this.joystickY;
+    if (this.playerFuel <= 0) throttle = 0; // no fuel = no throttle
 
     let targetSteer = 0;
     if (this.keys.has("a") || this.keys.has("arrowleft")) targetSteer += 1;
@@ -931,14 +1075,59 @@ export class ShopScene {
     const desired = new THREE.Vector3(car.position.x - nfx * dist, height, car.position.z - nfz * dist);
     this.camera.position.lerp(desired, 1 - Math.pow(0.0006, dt));
     this.camera.lookAt(car.position.x + nfx * look, 1.4, car.position.z + nfz * look);
+
+    // ── Fuel consumption: 0.02 L/s when moving ──
+    const curSpeed = Math.hypot(this.vx, this.vz);
+    if (curSpeed > 0.5 && this.playerFuel > 0) {
+      this.playerFuel -= 0.02 * dt;
+      if (this.playerFuel < 0) this.playerFuel = 0;
+    }
+    if (this.playerFuel <= 0 && !this.fuelEmptyToastShown) {
+      this.fuelEmptyToastShown = true;
+      const toasts = document.getElementById("toasts");
+      if (toasts) {
+        const el = document.createElement("div");
+        el.className = "toast bad";
+        el.textContent = "⛽ Yakıt bitti! Benzin istasyonuna gidin.";
+        toasts.appendChild(el);
+        setTimeout(() => el.remove(), 4000);
+      }
+    }
+    const fuelValEl = document.getElementById("hud-fuel");
+    if (fuelValEl) {
+      fuelValEl.textContent = `${this.playerFuel.toFixed(1)}/${this.playerFuelCapacity} L`;
+      fuelValEl.style.color = this.playerFuel < 10 ? "#ef5350" : this.playerFuel < 25 ? "#ffb74d" : "";
+    }
+    if (this.keys.has("f") && this.nearGasStation && this.playerFuel < this.playerFuelCapacity) {
+      this.keys.delete("f");
+      this.openRefuelModal();
+    }
   }
 
   private hitsCollider(x: number, z: number, r: number): boolean {
+    // 1. Static City Colliders (curbs, walls, fences)
     const cols = this.cityAnim?.colliders;
-    if (!cols) return false;
-    for (const b of cols) {
-      if (x > b.minX - r && x < b.maxX + r && z > b.minZ - r && z < b.maxZ + r) return true;
+    if (cols) {
+      for (const b of cols) {
+        if (x > b.minX - r && x < b.maxX + r && z > b.minZ - r && z < b.maxZ + r) return true;
+      }
     }
+
+    // 2. Main Hamburger Shop Building Shell
+    if (x > -5.8 - r && x < 5.8 + r && z > -5.8 - r && z < 3.6 + r) return true;
+
+    // 3. All City & Imar Editor Buildings / Structures
+    if (this.cityAnim?.buildings) {
+      for (const b of this.cityAnim.buildings.values()) {
+        if (b.deleted) continue;
+        const hw = (b.w || 4) / 2;
+        const hd = (b.d || 4) / 2;
+        if (x > b.x - hw - r && x < b.x + hw + r && z > b.z - hd - r && z < b.z + hd + r) {
+          return true;
+        }
+      }
+    }
+
     return false;
   }
 
@@ -1434,36 +1623,179 @@ export class ShopScene {
 
 
   lights() {
-    this.scene.add(new THREE.AmbientLight(0xfff0e0, 0.28));
+    this.ambientLight = new THREE.AmbientLight(0xfff0e0, 0.28);
+    this.scene.add(this.ambientLight);
 
-    const hemi = new THREE.HemisphereLight(0xb8d4ef, 0x6b5344, 0.45);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(0xb8d4ef, 0x6b5344, 0.45);
+    this.scene.add(this.hemiLight);
 
-    const sun = new THREE.DirectionalLight(0xfff2d8, 1.35);
-    sun.position.set(8, 16, 10);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.near = 1;
-    sun.shadow.camera.far = 120;
-    sun.shadow.camera.left = -40;
-    sun.shadow.camera.right = 40;
-    sun.shadow.camera.top = 40;
-    sun.shadow.camera.bottom = -30;
-    sun.shadow.bias = -0.00025;
-    sun.shadow.normalBias = 0.02;
-    this.scene.add(sun);
+    this.sunLight = new THREE.DirectionalLight(0xfff2d8, 1.35);
+    this.sunLight.position.set(8, 16, 10);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.near = 1;
+    this.sunLight.shadow.camera.far = 120;
+    this.sunLight.shadow.camera.left = -40;
+    this.sunLight.shadow.camera.right = 40;
+    this.sunLight.shadow.camera.top = 40;
+    this.sunLight.shadow.camera.bottom = -30;
+    this.sunLight.shadow.bias = -0.00025;
+    this.sunLight.shadow.normalBias = 0.02;
+    this.scene.add(this.sunLight);
 
-    const fill = new THREE.DirectionalLight(0xa8c8e8, 0.35);
-    fill.position.set(-6, 6, -4);
-    this.scene.add(fill);
+    this.fillLight = new THREE.DirectionalLight(0xa8c8e8, 0.35);
+    this.fillLight.position.set(-6, 6, -4);
+    this.scene.add(this.fillLight);
 
-    const warm = new THREE.PointLight(0xffb060, 0.7, 12, 2);
-    warm.position.set(-2.5, 3.2, -2);
-    this.scene.add(warm);
+    this.warmLight = new THREE.PointLight(0xffb060, 0.7, 12, 2);
+    this.warmLight.position.set(-2.5, 3.2, -2);
+    this.scene.add(this.warmLight);
 
-    const cool = new THREE.PointLight(0x88ccee, 0.4, 10, 2);
-    cool.position.set(3, 3, -3);
-    this.scene.add(cool);
+    this.coolLight = new THREE.PointLight(0x88ccee, 0.4, 10, 2);
+    this.coolLight.position.set(3, 3, -3);
+    this.scene.add(this.coolLight);
+  }
+
+  private makeNightSky() {
+    // 1. Glittering Starfield Dome
+    const starCount = 1500;
+    const starGeo = new THREE.BufferGeometry();
+    const positions = new Float32Array(starCount * 3);
+    const colors = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.random() * (Math.PI / 2 - 0.04);
+      const r = 460 + Math.random() * 60;
+      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      positions[i * 3 + 1] = r * Math.cos(phi);
+      positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+
+      const tint = Math.random();
+      if (tint > 0.8) {
+        colors[i * 3] = 0.75; colors[i * 3 + 1] = 0.88; colors[i * 3 + 2] = 1.0;
+      } else if (tint > 0.6) {
+        colors[i * 3] = 1.0; colors[i * 3 + 1] = 0.94; colors[i * 3 + 2] = 0.75;
+      } else {
+        colors[i * 3] = 1.0; colors[i * 3 + 1] = 1.0; colors[i * 3 + 2] = 1.0;
+      }
+    }
+    starGeo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    starGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+
+    const starMat = new THREE.PointsMaterial({
+      size: 2.4,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.95,
+      sizeAttenuation: false,
+    });
+    this.starsGroup = new THREE.Points(starGeo, starMat);
+    this.starsGroup.visible = false;
+    this.scene.add(this.starsGroup);
+
+    // 2. Luminous Realistic 3D Moon
+    const moonGroup = new THREE.Group();
+    const moonMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const moon = new THREE.Mesh(new THREE.SphereGeometry(14, 20, 16), moonMat);
+    moonGroup.add(moon);
+
+    // Soft celestial atmospheric halo around moon
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: 0x9dc6f2,
+      transparent: true,
+      opacity: 0.3,
+      blending: THREE.AdditiveBlending,
+      side: THREE.BackSide,
+    });
+    const halo = new THREE.Mesh(new THREE.SphereGeometry(18, 20, 16), haloMat);
+    moonGroup.add(halo);
+
+    moonGroup.position.set(-180, 240, -220);
+    moonGroup.visible = false;
+    this.moonGroup = moonGroup;
+    this.scene.add(moonGroup);
+  }
+
+  private setupNightMode(container: HTMLElement) {
+    const btn = document.createElement("button");
+    btn.id = "btn-night-desktop";
+    btn.textContent = "🌙 Gece (N)";
+    btn.style.cssText =
+      "position:fixed;right:10px;bottom:154px;z-index:200;padding:9px 12px;cursor:pointer;" +
+      "font:14px ui-monospace,monospace;border-radius:8px;border:1px solid #5c6bc0;" +
+      "background:#ede7f6;color:#311b92;font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,0.15);";
+    btn.addEventListener("click", () => {
+      this.toggleNight();
+      sfx.playClick();
+    });
+    container.appendChild(btn);
+    this.nightBtn = btn;
+  }
+
+  toggleNight(force?: boolean) {
+    this.nightMode = typeof force === "boolean" ? force : !this.nightMode;
+    const isNight = this.nightMode;
+
+    // 1. Sky background & Atmospheric fog
+    const skyCol = isNight ? 0x0c1527 : KASABA.sky.day;
+    this.scene.background = new THREE.Color(skyCol);
+    this.scene.fog = new THREE.FogExp2(skyCol, isNight ? 0.0018 : 0.0022);
+
+    // 2. Sunlight vs Luminous Moonlight
+    if (this.sunLight) {
+      this.sunLight.color.setHex(isNight ? 0x9ec4ed : 0xfff2d8);
+      this.sunLight.intensity = isNight ? 1.05 : 1.35;
+      if (isNight) {
+        this.sunLight.position.set(-20, 30, -25);
+      } else {
+        this.sunLight.position.set(8, 16, 10);
+      }
+    }
+    if (this.ambientLight) {
+      this.ambientLight.color.setHex(isNight ? 0x3d5880 : 0xfff0e0);
+      this.ambientLight.intensity = isNight ? 0.72 : 0.28;
+    }
+    if (this.hemiLight) {
+      this.hemiLight.color.setHex(isNight ? 0x2e466c : 0xb8d4ef);
+      this.hemiLight.groundColor.setHex(isNight ? 0x1a2638 : 0x6b5344);
+      this.hemiLight.intensity = isNight ? 0.45 : 0.45;
+    }
+    if (this.fillLight) {
+      this.fillLight.color.setHex(isNight ? 0x1e2e48 : 0xa8c8e8);
+      this.fillLight.intensity = isNight ? 0.28 : 0.35;
+    }
+
+    // 3. Shop & Neon illumination
+    if (this.prepLight) {
+      this.prepLight.intensity = isNight ? 2.6 : 1.4;
+    }
+    if (this.neonLight) {
+      this.neonLight.intensity = isNight ? 3.6 : 1.8;
+    }
+
+    // 4. Stars & Moon visibility
+    if (this.starsGroup) this.starsGroup.visible = isNight;
+    if (this.moonGroup) this.moonGroup.visible = isNight;
+
+    // 5. City vehicles & streetlights
+    if (this.cityAnim) {
+      setCityNightMode(this.cityAnim, isNight);
+    }
+
+    // 6. UI Button updates
+    if (this.nightBtn) {
+      this.nightBtn.textContent = isNight ? "☀️ Gündüz (N)" : "🌙 Gece (N)";
+      this.nightBtn.style.background = isNight ? "#283593" : "#ede7f6";
+      this.nightBtn.style.color = isNight ? "#ffffff" : "#311b92";
+      this.nightBtn.style.borderColor = isNight ? "#7986cb" : "#5c6bc0";
+    }
+
+    const bnavNight = document.getElementById("bnav-night");
+    if (bnavNight) {
+      bnavNight.innerHTML = isNight
+        ? `<span class="bnav-icon">☀️</span>Gündüz`
+        : `<span class="bnav-icon">🌙</span>Gece`;
+    }
   }
 
   buildingShell() {
@@ -1525,6 +1857,42 @@ export class ShopScene {
     const trim = std(0x5d4037, 0.6);
     this.box(11.5, 0.2, 0.2, trim, 0, 0.65, 3.55);
     this.box(11.5, 0.15, 0.15, woodMat, 0, 3.15, 3.55);
+
+    // 🍔 GIANT 3D HAMBURGER SCULPTURE ON MAIN SHOP ROOF
+    const burgerSign = new THREE.Group();
+    burgerSign.position.set(0, 5.0, 3.2);
+    // Bottom Bun
+    const bunBottom = this.cyl(1.4, 1.3, 0.4, std(0xd4a574, 0.6), 0, 0.2, 0, 16);
+    burgerSign.add(bunBottom);
+    // Patty
+    const patty = this.cyl(1.45, 1.45, 0.35, std(0x4a2e18, 0.8), 0, 0.55, 0, 16);
+    burgerSign.add(patty);
+    // Cheese Layer (rotated square)
+    const cheese = this.box(1.9, 0.08, 1.9, std(0xffc107, 0.4), 0, 0.75, 0);
+    cheese.rotation.y = Math.PI / 4;
+    burgerSign.add(cheese);
+    // Lettuce
+    const lettuce = this.cyl(1.55, 1.55, 0.08, std(0x4caf50, 0.6), 0, 0.82, 0, 16);
+    burgerSign.add(lettuce);
+    // Tomato
+    const tomato = this.cyl(1.4, 1.4, 0.12, std(0xe53935, 0.5), 0, 0.92, 0, 16);
+    burgerSign.add(tomato);
+    // Top Bun (Dome)
+    const bunTop = new THREE.Mesh(
+      new THREE.SphereGeometry(1.45, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      std(0xd4a574, 0.6)
+    );
+    bunTop.position.y = 0.95;
+    burgerSign.add(bunTop);
+    // Sesame seeds on top bun
+    for (let i = 0; i < 8; i++) {
+      const angle = (i * Math.PI * 2) / 8;
+      const sr = 0.7;
+      const seed = this.box(0.12, 0.04, 0.06, std(0xffffff, 0.3), Math.cos(angle) * sr, 1.8, Math.sin(angle) * sr);
+      seed.rotation.y = angle;
+      burgerSign.add(seed);
+    }
+    this.scene.add(burgerSign);
   }
 
   interior() {
@@ -3032,8 +3400,8 @@ this.steamParticles = new THREE.Points(geo, mat);
         const spots = this.cityAnim?.parkingSpots ?? [];
         const spot = spots.length ? spots[this.parkSpotIdx++ % spots.length] : { x: 11, z: -4, ry: -Math.PI / 2 };
         const car = makeCar(
-          [0xc0392b, 0x2980b9, 0xf39c12, 0x27ae60, 0x8e44ad, 0x1abc9c, 0x34495e, 0xecf0f1][c.id % 8],
-          c.id % 4,
+          [0xc0392b, 0x2980b9, 0xf39c12, 0x27ae60, 0x8e44ad, 0x1abc9c, 0x34495e, 0xecf0f1, 0xe74c3c, 0x3498db, 0xf1c40f][c.id % 11],
+          c.id % 11,
         );
         const fromZ = spot.ry === -Math.PI / 2 ? -14 : 12;
         car.position.set(spot.x, 0, fromZ);
@@ -3071,7 +3439,145 @@ this.steamParticles = new THREE.Points(geo, mat);
     }
   }
 
+  syncGasStation(state: GameState) {
+    const gs = state.gasStation;
+    // Get set of live GasCar IDs
+    const liveCarIds = new Set<number>();
+    for (const pump of gs.pumps) {
+      if (pump.car) {
+        liveCarIds.add(pump.car.id);
+      }
+    }
+
+    // Remove meshes of cars that left or changed
+    for (const [id, mesh] of this.gasStationCars) {
+      if (!liveCarIds.has(id)) {
+        this.scene.remove(mesh);
+        this.gasStationCars.delete(id);
+      }
+    }
+
+    // Find Gas Station building in world space
+    let gsBldg: BuildingInfo | null = null;
+    if (this.cityAnim) {
+      for (const [, b] of this.cityAnim.buildings) {
+        if (b.type === "gas_station" && !b.deleted) {
+          gsBldg = b;
+          break;
+        }
+      }
+    }
+    const gX = gsBldg ? gsBldg.x : 35;
+    const gZ = gsBldg ? gsBldg.z : 32;
+    const gRot = gsBldg ? gsBldg.face : 0;
+
+    // Add or update active pump cars
+    for (const pump of gs.pumps) {
+      if (!pump.car) continue;
+
+      let mesh = this.gasStationCars.get(pump.car.id);
+      if (!mesh) {
+        mesh = makeCar(pump.car.color, pump.car.kind);
+        mesh.userData.pumpId = pump.id; // Allow clicking the car to select the pump!
+        this.scene.add(mesh);
+        this.gasStationCars.set(pump.car.id, mesh);
+      }
+
+      // Local positions (relative to station center).
+      // Station FRONT faces local +Z (south); the main road is on that side.
+      // Cars arrive ALONG the main road, turn into the service road, then reach the pump.
+      const pumpX = pump.id < 3 ? -3.5 : 3.5;
+      const pumpZ = -4.5 + (pump.id % 3) * 4.5;
+      const ROAD_Z = 19;       // local z where the service road meets the main road (world z=14)
+      const APPROACH_X = 16;    // car travels this far along the main road before turning in
+      let baseX = pumpX, baseZ = pumpZ;
+      let headX = 0, headZ = -1; // facing north (into the station) by default
+
+      if (pump.carState === "parking") {
+        const p = pump.parkProgress;
+        const a = 0.35; // first 35%: drive along the main road toward the mouth
+        if (p < a) {
+          const t = p / a;
+          baseX = APPROACH_X + (0 - APPROACH_X) * t;
+          baseZ = ROAD_Z;
+          headX = -1; headZ = 0; // driving west along the road
+        } else {
+          const t = (p - a) / (1 - a);
+          baseX = 0 + (pumpX - 0) * t;
+          baseZ = ROAD_Z + (pumpZ - ROAD_Z) * t;
+          headX = 0; headZ = -1; // turning & driving north into the pump
+        }
+      } else if (pump.carState === "leaving") {
+        const p = pump.leaveProgress;
+        const b = 0.6; // first 60%: back out of the pump to the road mouth
+        if (p < b) {
+          const t = p / b;
+          baseX = pumpX + (0 - pumpX) * t;
+          baseZ = pumpZ + (ROAD_Z - pumpZ) * t;
+          headX = 0; headZ = 1; // driving south toward the road
+        } else {
+          const t = (p - b) / (1 - b);
+          baseX = 0 + (APPROACH_X - 0) * t;
+          baseZ = ROAD_Z;
+          headX = 1; headZ = 0; // driving east away along the road
+        }
+      }
+
+      // Swerve around a parked car on the same island
+      let steerAngle = 0;
+      const islandStartIndex = pump.id < 3 ? 0 : 3;
+      for (let idx = islandStartIndex; idx < islandStartIndex + 3; idx++) {
+        if (idx === pump.id) continue;
+        const other = gs.pumps[idx];
+        if (other.car && (other.carState === "waiting" || other.carState === "filling" || other.carState === "done")) {
+          const otherLocalZ = -4.5 + (idx % 3) * 4.5;
+          const distZ = baseZ - otherLocalZ;
+          if (distZ > -3.5 && distZ < 3.5) {
+            const factor = Math.exp(-Math.pow(distZ / 2.0, 2));
+            baseX += (pump.id < 3 ? 1 : -1) * 2.0 * factor; // swerve toward center
+            steerAngle = -0.55 * (distZ / 2.0) * factor * (pump.id < 3 ? 1 : -1);
+          }
+        }
+      }
+
+      // Transform local coordinates (baseX, baseZ) to world space coordinates
+      // taking the building's rotation (gRot) and world center (gX, gZ) into account.
+      const cosR = Math.cos(gRot);
+      const sinR = Math.sin(gRot);
+      mesh.position.x = gX + baseX * cosR + baseZ * sinR;
+      mesh.position.z = gZ - baseX * sinR + baseZ * cosR;
+      mesh.position.y = 0;
+
+      // Orient the car along its local travel direction (car forward is +X).
+      const localHeading = Math.atan2(-headZ, headX);
+      mesh.rotation.y = gRot + localHeading;
+
+      // Animate vertical bouncing & headlights
+      if (pump.carState === "parking" || pump.carState === "leaving") {
+        mesh.position.y = Math.abs(Math.sin(this.animT * 12)) * 0.02;
+        setHeadlights(mesh, true);
+      } else if (pump.carState === "waiting" || pump.carState === "done") {
+        setHeadlights(mesh, false);
+      } else if (pump.carState === "filling") {
+        mesh.position.y = Math.abs(Math.sin(this.animT * 20)) * 0.008; // Vibrate while filling
+        setHeadlights(mesh, false);
+      }
+
+      // Animate front wheel steering
+      if (mesh.userData.frontWheels) {
+        for (const fw of mesh.userData.frontWheels as THREE.Group[]) {
+          fw.rotation.y = steerAngle;
+        }
+      }
+    }
+  }
+
+  lastBurgerBuild = "";
   syncBurger(state: GameState) {
+    const key = state.build.join(",");
+    if (key === this.lastBurgerBuild) return;
+    this.lastBurgerBuild = key;
+
     while (this.burgerRoot.children.length) {
       const ch = this.burgerRoot.children[0];
       this.burgerRoot.remove(ch);
@@ -3090,8 +3596,6 @@ this.steamParticles = new THREE.Points(geo, mat);
       const h = ING_MAP[id].stackH;
       if (id === "top") {
         mesh.position.y = y;
-      } else if (id === "onion" || id === "pickle") {
-        mesh.position.y = y + h / 2;
       } else {
         mesh.position.y = y + h / 2;
       }
@@ -3222,8 +3726,68 @@ this.steamParticles = new THREE.Points(geo, mat);
       }
     }
 
+    // Raycast gas station pumps or parked cars
+    if (this.onPumpClick) {
+      const gasHits = this.raycaster.intersectObjects(this.scene.children, true);
+      for (const hit of gasHits) {
+        let obj: THREE.Object3D | null = hit.object;
+        while (obj) {
+          if (obj.userData.pumpId !== undefined) {
+            this.onPumpClick(obj.userData.pumpId as number);
+            return;
+          }
+          obj = obj.parent;
+        }
+      }
+    }
+
     // In editor mode, raycast buildings to select, or ground to add building
     if (this.editorMode) {
+      if (this.addingBuildingMode) {
+        const pt = new THREE.Vector3();
+        if (this.raycaster.ray.intersectPlane(this.groundPlane, pt)) {
+          this.addNewBuildingAt(pt.x, pt.z);
+          this.addingBuildingMode = false;
+          return;
+        }
+      }
+
+      if (this.addingParkingMode) {
+        const pt = new THREE.Vector3();
+        if (this.raycaster.ray.intersectPlane(this.groundPlane, pt)) {
+          this.addParkingLotAt(pt.x, pt.z, this.parkingCapacity);
+          this.addingParkingMode = false;
+          return;
+        }
+      }
+
+      if (this.addingLampMode) {
+        const pt = new THREE.Vector3();
+        if (this.raycaster.ray.intersectPlane(this.groundPlane, pt)) {
+          this.addLampAt(pt.x, pt.z);
+          this.addingLampMode = false;
+          return;
+        }
+      }
+
+      if (this.addingTreeMode) {
+        const pt = new THREE.Vector3();
+        if (this.raycaster.ray.intersectPlane(this.groundPlane, pt)) {
+          this.addTreeAt(pt.x, pt.z, this.selectedTreeType);
+          this.addingTreeMode = false;
+          return;
+        }
+      }
+
+      if (this.addingGasStationMode) {
+        const pt = new THREE.Vector3();
+        if (this.raycaster.ray.intersectPlane(this.groundPlane, pt)) {
+          this.addGasStationAt(pt.x, pt.z);
+          this.addingGasStationMode = false;
+          return;
+        }
+      }
+
       if (this.cityAnim?.blocksGroup) {
         const bHits = this.raycaster.intersectObjects(this.cityAnim.blocksGroup.children, true);
         if (bHits.length) {
@@ -3235,24 +3799,9 @@ this.steamParticles = new THREE.Points(geo, mat);
             this.selectBuilding(obj.userData.buildingId as string);
             return;
           }
-        }
-      }
-
-      if (this.addingBuildingMode) {
-        const pt = new THREE.Vector3();
-        if (this.raycaster.ray.intersectPlane(this.groundPlane, pt)) {
-          this.addNewBuildingAt(Math.round(pt.x), Math.round(pt.z));
-          this.addingBuildingMode = false;
-          return;
-        }
-      }
-
-      if (this.addingParkingMode) {
-        const pt = new THREE.Vector3();
-        if (this.raycaster.ray.intersectPlane(this.groundPlane, pt)) {
-          this.addParkingLotAt(Math.round(pt.x), Math.round(pt.z), this.parkingCapacity);
-          this.addingParkingMode = false;
-          return;
+        } else {
+          // Clicked on empty ground in editor mode
+          this.clearBuildingSelection();
         }
       }
     }
@@ -3283,29 +3832,53 @@ this.steamParticles = new THREE.Points(geo, mat);
     this.animT += dt;
     if (this.cityAnim) updateCity(this.cityAnim, dt, this.animT);
     this.checkPedestrianHits();
+    this.gameState = state;
+    // ── Gas station proximity check ──
+    if (this.driveMode && this.playerCar && this.cityAnim) {
+      let nearGas = false;
+      for (const [, b] of this.cityAnim.buildings) {
+        if (b.type === "gas_station" && !b.deleted) {
+          const dx = this.playerCar.position.x - b.x;
+          const dz = this.playerCar.position.z - b.z;
+          if (dx * dx + dz * dz < 100) {
+            nearGas = true;
+            break;
+          }
+        }
+      }
+      this.nearGasStation = nearGas;
+      if (this.refuelBtnEl) {
+        this.refuelBtnEl.style.display = (nearGas && this.playerFuel < this.playerFuelCapacity) ? "block" : "none";
+      }
+    } else if (this.refuelBtnEl) {
+      this.refuelBtnEl.style.display = "none";
+    }
     this.syncCustomers(state);
+    this.syncGasStation(state);
     this.syncBurger(state);
 
     // keyboard walk navigation: move the look-at target along the ground
-    const fwd = new THREE.Vector3(-Math.sin(this.camAzimuth), 0, -Math.cos(this.camAzimuth));
-    const right = new THREE.Vector3(Math.cos(this.camAzimuth), 0, -Math.sin(this.camAzimuth));
+    const fwdX = -Math.sin(this.camAzimuth);
+    const fwdZ = -Math.cos(this.camAzimuth);
+    const rightX = Math.cos(this.camAzimuth);
+    const rightZ = -Math.sin(this.camAzimuth);
     let mx = 0;
     let mz = 0;
     if (this.keys.has("w") || this.keys.has("arrowup")) {
-      mx += fwd.x;
-      mz += fwd.z;
+      mx += fwdX;
+      mz += fwdZ;
     }
     if (this.keys.has("s") || this.keys.has("arrowdown")) {
-      mx -= fwd.x;
-      mz -= fwd.z;
+      mx -= fwdX;
+      mz -= fwdZ;
     }
     if (this.keys.has("d") || this.keys.has("arrowright")) {
-      mx += right.x;
-      mz += right.z;
+      mx += rightX;
+      mz += rightZ;
     }
     if (this.keys.has("a") || this.keys.has("arrowleft")) {
-      mx -= right.x;
-      mz -= right.z;
+      mx -= rightX;
+      mz -= rightZ;
     }
     if (!this.driveMode && !this.footballMode && (mx !== 0 || mz !== 0)) {
       const len = Math.hypot(mx, mz);

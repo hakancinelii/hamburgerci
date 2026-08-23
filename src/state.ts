@@ -16,6 +16,53 @@ import {
 
 export type Phase = "menu" | "play" | "dayend" | "gameover";
 
+/* ── Gas Station Types ── */
+export type FuelType = "benzin95" | "benzin97" | "dizel" | "lpg";
+
+export const FUEL_PRICES: Record<FuelType, number> = {
+  benzin95: 42, benzin97: 45, dizel: 38, lpg: 18,
+};
+export const FUEL_NAMES: Record<FuelType, string> = {
+  benzin95: "Benzin 95", benzin97: "Benzin 97", dizel: "Dizel", lpg: "LPG",
+};
+export const FUEL_COLORS: Record<FuelType, string> = {
+  benzin95: "#4caf50", benzin97: "#2196f3", dizel: "#ffc107", lpg: "#f44336",
+};
+
+export interface GasCar {
+  id: number;
+  color: number;
+  kind: number;
+  wantedLitres: number;
+  wantedFuel: FuelType;
+  patience: number;
+  maxPatience: number;
+}
+
+export interface GasPump {
+  id: number;
+  car: GasCar | null;
+  filling: boolean;
+  filledLitres: number;
+  fuelType: FuelType | null;
+  carState: "empty" | "parking" | "waiting" | "filling" | "done" | "leaving";
+  parkProgress: number;
+  leaveProgress: number;
+}
+
+export interface GasStationState {
+  open: boolean;
+  pumps: GasPump[];
+  servedToday: number;
+  revenueToday: number;
+  spawnTimer: number;
+  spawnInterval: number;
+  totalServed: number;
+  totalRevenue: number;
+  nextCarId: number;
+  activePumpId: number | null;
+}
+
 export interface Customer {
   id: number;
   name: string;
@@ -61,6 +108,22 @@ export interface GameState {
   /* persistent stats */
   totalServed: number;
   totalRevenue: number;
+  /* gas station */
+  gasStation: GasStationState;
+  /* businesses management */
+  businesses: Business[];
+  activeBusinessId: string;
+}
+
+export interface Business {
+  id: string;
+  name: string;
+  type: "hamburger" | "gas_station" | "coffee" | "pizza" | "breakfast" | "ice_cream";
+  owned: boolean;
+  cost: number;
+  level: number;
+  upgradeCost: number;
+  passiveIncomeRate: number; // money generated per second when passive
 }
 
 function emptyStock(): Record<IngId, number> {
@@ -104,6 +167,31 @@ export function createState(): GameState {
     daySeconds: 0,
     totalServed: 0,
     totalRevenue: 0,
+    gasStation: createGasStationState(),
+    businesses: [
+      { id: "hamburger", name: "🍔 Hamburger Dükkanı", type: "hamburger", owned: true, cost: 0, level: 1, upgradeCost: 350, passiveIncomeRate: 4 },
+      { id: "coffee", name: "☕ Kahve Dükkanı", type: "coffee", owned: false, cost: 1500, level: 1, upgradeCost: 650, passiveIncomeRate: 10 },
+      { id: "ice_cream", name: "🍦 Dondurmacı", type: "ice_cream", owned: false, cost: 4200, level: 1, upgradeCost: 1500, passiveIncomeRate: 24 },
+      { id: "pizza", name: "🍕 Pizza Dükkanı", type: "pizza", owned: false, cost: 9800, level: 1, upgradeCost: 3200, passiveIncomeRate: 50 },
+      { id: "breakfast", name: "🥞 Köy Kahvaltısı", type: "breakfast", owned: false, cost: 22000, level: 1, upgradeCost: 7500, passiveIncomeRate: 110 },
+      { id: "gas_station", name: "⛽ Benzin İstasyonu", type: "gas_station", owned: false, cost: 45000, level: 1, upgradeCost: 15000, passiveIncomeRate: 230 }
+    ],
+    activeBusinessId: "hamburger",
+  };
+}
+
+function createGasStationState(): GasStationState {
+  const pumps: GasPump[] = [];
+  for (let i = 0; i < 6; i++) {
+    pumps.push({
+      id: i, car: null, filling: false, filledLitres: 0,
+      fuelType: null, carState: "empty", parkProgress: 0, leaveProgress: 0,
+    });
+  }
+  return {
+    open: true, pumps, servedToday: 0, revenueToday: 0,
+    spawnTimer: 3, spawnInterval: 8, totalServed: 0,
+    totalRevenue: 0, nextCarId: 1, activePumpId: null,
   };
 }
 
@@ -129,6 +217,7 @@ export function nextDay(s: GameState) {
   s.spawnTimer = 1.5;
   s.daySeconds = 0;
   s.combo = 0;
+  s.gasStation = createGasStationState();
   s.phase = "play";
   s.open = true;
   spawnCustomer(s);
@@ -345,6 +434,43 @@ export function tick(s: GameState, dt: number): { events: string[] } {
     }
   }
 
+  // ── Passive Income for owned non-active businesses ──
+  if (s.open) {
+    for (const b of s.businesses) {
+      if (b.owned && b.id !== s.activeBusinessId) {
+        const income = b.passiveIncomeRate * dt;
+        s.money += income;
+        s.totalRevenue += income;
+      }
+    }
+  }
+
+  // Update Gas Station State Machine
+  updateGasStationState(s, dt, events);
+
+  // ── Hamburger Shop Auto-Service when passive ──
+  if (s.activeBusinessId !== "hamburger") {
+    for (const c of s.customers) {
+      if (!c.leaving) {
+        // Automatically serve customer after waiting 6 seconds
+        if (c.patience < c.maxPatience - 6) {
+          c.leaving = true;
+          c.leaveReason = "served";
+          const earn = c.price;
+          s.money += earn;
+          s.servedToday += 1;
+          s.totalServed += 1;
+          s.revenueToday += earn;
+          s.totalRevenue += earn;
+          events.push("serve_passive:" + c.id);
+          if (s.activeId === c.id) {
+            s.activeId = null;
+          }
+        }
+      }
+    }
+  }
+
   for (const c of s.customers) {
     if (c.leaving) continue;
     c.patience -= dt;
@@ -390,11 +516,214 @@ export function formatClock(h: number, m: number): string {
   return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0");
 }
 
+export function moodOfGasCar(c: GasCar): "happy" | "ok" | "mad" {
+  const r = c.patience / c.maxPatience;
+  if (r > 0.55) return "happy";
+  if (r > 0.25) return "ok";
+  return "mad";
+}
+
 export function moodOf(c: Customer): "happy" | "ok" | "mad" {
   const r = c.patience / c.maxPatience;
   if (r > 0.55) return "happy";
   if (r > 0.25) return "ok";
   return "mad";
+}
+
+/* ── Gas Station Business Logic ── */
+function isCarBlocked(gs: GasStationState, pumpId: number): boolean {
+  const pump = gs.pumps[pumpId];
+  if (!pump || !pump.car) return false;
+  const isLeft = pumpId < 3;
+  
+  const localZ = -4.5 + (pumpId % 3) * 4.5;
+  const myZ = pump.carState === "parking"
+    ? localZ + 18 - 18 * pump.parkProgress
+    : (pump.carState === "leaving" ? localZ - 20 * pump.leaveProgress : localZ);
+
+  // Check all other pumps on the same side
+  const islandStartIndex = isLeft ? 0 : 3;
+  for (let idx = islandStartIndex; idx < islandStartIndex + 3; idx++) {
+    if (idx === pumpId) continue;
+    const other = gs.pumps[idx];
+    if (!other.car || other.carState === "empty") continue;
+    
+    const otherLocalZ = -4.5 + (idx % 3) * 4.5;
+    const otherZ = other.carState === "parking"
+      ? otherLocalZ + 18 - 18 * other.parkProgress
+      : (other.carState === "leaving" ? otherLocalZ - 20 * other.leaveProgress : otherLocalZ);
+
+    // Traffic flows from +Z to -Z (South to North).
+    // The car in front has a SMALLER Z than us.
+    const diffZ = myZ - otherZ;
+    if (diffZ > 0 && diffZ < 4.2) {
+      // If the other car is also moving (parking or leaving), we queue behind it.
+      // If the other car is parked, we don't block because we can swerve (overtake) it.
+      if (other.carState === "parking" || other.carState === "leaving") {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function updateGasStationState(s: GameState, dt: number, events: string[]) {
+  const gs = s.gasStation;
+  if (!gs.open || s.phase !== "play") return;
+
+  // 1. Spawning Cars at Pumps
+  gs.spawnTimer -= dt;
+  if (gs.spawnTimer <= 0) {
+    const emptyPumps = gs.pumps.filter((p) => p.carState === "empty");
+    if (emptyPumps.length > 0) {
+      // Pick a random empty pump
+      const pump = emptyPumps[Math.floor(Math.random() * emptyPumps.length)];
+      const maxP = (45 + Math.random() * 25) * (0.9 + Math.random() * 0.2); // patience
+      const fuelTypes: FuelType[] = ["benzin95", "benzin97", "dizel", "lpg"];
+      pump.car = {
+        id: gs.nextCarId++,
+        color: Math.floor(Math.random() * 16777215), // Random Hex color
+        kind: Math.floor(Math.random() * 9), // Random car model kind
+        wantedLitres: 15 + Math.floor(Math.random() * 41), // 15 to 55 Litres
+        wantedFuel: fuelTypes[Math.floor(Math.random() * fuelTypes.length)],
+        patience: maxP,
+        maxPatience: maxP,
+      };
+      pump.carState = "parking";
+      pump.parkProgress = 0;
+      pump.leaveProgress = 0;
+      pump.filledLitres = 0;
+      pump.fuelType = null;
+      pump.filling = false;
+
+      events.push("gas_car_spawn:" + pump.car.id);
+    }
+    // Spawn interval depends on player's speed/reputation: higher rep = faster spawn
+    const interval = Math.max(3.0, 11.0 - s.rep * 1.5);
+    gs.spawnTimer = interval * (0.75 + Math.random() * 0.5);
+  }
+
+  // 2. Updating Pumps and Parked Cars
+  for (const pump of gs.pumps) {
+    if (pump.carState === "empty" || !pump.car) continue;
+
+    if (pump.carState === "parking") {
+      if (!isCarBlocked(gs, pump.id)) {
+        pump.parkProgress += dt * 0.5; // Takes 2 seconds to park
+      }
+      if (pump.parkProgress >= 1) {
+        pump.parkProgress = 1;
+        pump.carState = "waiting";
+      }
+    } else if (pump.carState === "waiting") {
+      if (s.activeBusinessId !== "gas_station") {
+        // Passive automation: automatically start refuelling after waiting 4s
+        if (pump.car.patience < pump.car.maxPatience - 4) {
+          pump.fuelType = pump.car.wantedFuel;
+          pump.carState = "filling";
+          pump.filling = true;
+          pump.filledLitres = 0;
+        }
+      }
+      pump.car.patience -= dt;
+      if (pump.car.patience <= 0) {
+        pump.car.patience = 0;
+        pump.carState = "leaving";
+        pump.leaveProgress = 0;
+        s.combo = 0;
+        s.wrongToday += 1;
+        s.rep = Math.max(0.5, +(s.rep - 0.2).toFixed(2));
+        events.push("gas_car_timeout:" + pump.car.id);
+        if (gs.activePumpId === pump.id) {
+          gs.activePumpId = null;
+        }
+      }
+    } else if (pump.carState === "filling" && pump.filling) {
+      // Fill rate: 16 Litres per second
+      pump.filledLitres += dt * 16;
+      if (pump.filledLitres >= pump.car.wantedLitres) {
+        pump.filledLitres = pump.car.wantedLitres;
+        pump.carState = "done";
+        pump.filling = false;
+        events.push("gas_car_filled:" + pump.car.id);
+      }
+    } else if (pump.carState === "done") {
+      if (s.activeBusinessId !== "gas_station") {
+        // Passive automation: automatically pay and exit
+        const pricePerLitre = FUEL_PRICES[pump.fuelType ?? "benzin95"];
+        const earn = Math.round(pump.filledLitres * pricePerLitre);
+        s.money += earn;
+        s.revenueToday += earn;
+        s.totalRevenue += earn;
+        
+        pump.carState = "leaving";
+        pump.leaveProgress = 0;
+        events.push("gas_car_checkout_passive:" + pump.car.id);
+      }
+    } else if (pump.carState === "leaving") {
+      if (!isCarBlocked(gs, pump.id)) {
+        pump.leaveProgress += dt * 0.5; // Takes 2 seconds to exit
+      }
+      if (pump.leaveProgress >= 1) {
+        pump.carState = "empty";
+        pump.car = null;
+      }
+    }
+  }
+}
+
+export function startFillingPump(s: GameState, pumpId: number, fuel: FuelType): string | null {
+  const gs = s.gasStation;
+  const pump = gs.pumps[pumpId];
+  if (!pump || !pump.car || pump.carState !== "waiting") {
+    return "Pompa doldurmaya uygun değil";
+  }
+  pump.fuelType = fuel;
+  pump.carState = "filling";
+  pump.filling = true;
+  pump.filledLitres = 0;
+  return null;
+}
+
+export function completeFillingPump(s: GameState, pumpId: number): { pay: number; isCorrect: boolean } | null {
+  const gs = s.gasStation;
+  const pump = gs.pumps[pumpId];
+  if (!pump || !pump.car || pump.carState !== "done") {
+    return null;
+  }
+  const isCorrect = pump.fuelType === pump.car.wantedFuel;
+  const pricePerLitre = FUEL_PRICES[pump.fuelType ?? "benzin95"];
+  const basePay = pump.filledLitres * pricePerLitre;
+
+  let totalPay = 0;
+  if (isCorrect) {
+    const patienceRatio = pump.car.patience / pump.car.maxPatience;
+    const tip = Math.floor(basePay * 0.15 * patienceRatio);
+    totalPay = Math.floor(basePay + tip);
+    s.rep = Math.min(5, +(s.rep + 0.05 + patienceRatio * 0.05).toFixed(2));
+    s.combo += 1;
+    s.bestCombo = Math.max(s.bestCombo, s.combo);
+  } else {
+    // Wrong fuel: pays only 30% of base, no tip, rep penalty
+    totalPay = Math.floor(basePay * 0.3);
+    s.rep = Math.max(0.5, +(s.rep - 0.25).toFixed(2));
+    s.combo = 0;
+  }
+
+  s.money += totalPay;
+  gs.servedToday += 1;
+  gs.totalServed += 1;
+  gs.revenueToday += totalPay;
+  gs.totalRevenue += totalPay;
+
+  pump.carState = "leaving";
+  pump.leaveProgress = 0;
+
+  if (gs.activePumpId === pumpId) {
+    gs.activePumpId = null;
+  }
+
+  return { pay: totalPay, isCorrect };
 }
 
 /* ── Save / Load ── */
@@ -479,4 +808,28 @@ export function deleteSave(): void {
   try {
     localStorage.removeItem(SAVE_KEY);
   } catch { /* */ }
+}
+
+export function buyBusiness(s: GameState, bId: string): string | null {
+  const b = s.businesses.find((x) => x.id === bId);
+  if (!b) return "İşletme bulunamadı";
+  if (b.owned) return "Bu işletmeye zaten sahipsiniz";
+  if (s.money < b.cost) return "Yetersiz bakiye!";
+  
+  s.money -= b.cost;
+  b.owned = true;
+  return null;
+}
+
+export function upgradeBusiness(s: GameState, bId: string): string | null {
+  const b = s.businesses.find((x) => x.id === bId);
+  if (!b) return "İşletme bulunamadı";
+  if (!b.owned) return "Önce bu işletmeyi satın almalısınız";
+  if (s.money < b.upgradeCost) return "Yetersiz bakiye!";
+  
+  s.money -= b.upgradeCost;
+  b.level += 1;
+  b.passiveIncomeRate = Math.round(b.passiveIncomeRate * 1.5);
+  b.upgradeCost = Math.round(b.upgradeCost * 1.8);
+  return null;
 }

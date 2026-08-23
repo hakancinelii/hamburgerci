@@ -8,8 +8,15 @@ const rng = (seed: number) => {
   };
 };
 
+const MAT_CACHE = new Map<string, THREE.MeshStandardMaterial>();
 function mat(color: number, rough = 0.75, metal = 0): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+  const key = `${color}_${rough}_${metal}`;
+  let m = MAT_CACHE.get(key);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+    MAT_CACHE.set(key, m);
+  }
+  return m;
 }
 
 function box(
@@ -20,7 +27,7 @@ function box(
   x: number,
   y: number,
   z: number,
-  cast = true,
+  cast = false,
   receive = true,
 ): THREE.Mesh {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
@@ -38,12 +45,14 @@ function cyl(
   x: number,
   y: number,
   z: number,
-  seg = 12,
+  seg = 10,
+  cast = false,
+  receive = true,
 ): THREE.Mesh {
   const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), m);
   mesh.position.set(x, y, z);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
+  mesh.castShadow = cast;
+  mesh.receiveShadow = receive;
   return mesh;
 }
 
@@ -114,8 +123,16 @@ export interface CityAnim {
   sig: { ns: Signal; ew: Signal; phase: number; timer: number; heads: SigHead[] };
   colliders: { id?: string; minX: number; maxX: number; minZ: number; maxZ: number }[];
   vehicles: THREE.Group[];
+  horses: {
+    root: THREE.Group;
+    path: THREE.Vector3[];
+    idx: number;
+    speed: number;
+    gait: number;
+  }[];
   buildings: Map<string, BuildingInfo>;
   blocksGroup: THREE.Group | null;
+  parentGroup?: THREE.Group;
 }
 
 export interface BuildingInfo {
@@ -127,7 +144,7 @@ export interface BuildingInfo {
   face: number;
   seed: number;
   flag?: boolean;
-  type?: "building" | "parking";
+  type?: "building" | "parking" | "lamp" | "tree" | "gas_station" | "coffee_shop" | "pizza_shop" | "farm_breakfast" | "ice_cream_shop";
   capacity?: number;
   deleted?: boolean;
   group?: THREE.Group;
@@ -189,8 +206,10 @@ export function buildCity(scene: THREE.Scene, parent: THREE.Group): CityAnim {
     sig: { ns: "green", ew: "red", phase: 0, timer: 7, heads: [] },
     colliders: [],
     vehicles: [],
+    horses: [],
     buildings: new Map(),
     blocksGroup: null,
+    parentGroup: parent,
   };
   void scene;
 
@@ -228,12 +247,30 @@ const EW_ROADS = [
   { z: 48 * S, w: 5.2, x0: -35 * S, x1: 35 * S },
   { z: 80 * S, w: 5.2, x0: -40 * S, x1: 40 * S },
   { z: -40 * S, w: 5.2, x0: -40 * S, x1: 40 * S },
+  // ── Gas Station Entry & Exit Service Roads (Ada 4 / Parsel 4) ──
+  { z: -19, w: 4.8, x0: -38, x1: -14 },
+  { z: 11.5, w: 5.0, x0: -38, x1: -14 },
 ];
 
 export const ROAD_BANDS: { axis: "x" | "z"; min: number; max: number }[] = [
   ...NS_ROADS.map((r) => ({ axis: "x" as const, min: r.x - r.w / 2, max: r.x + r.w / 2 })),
   ...EW_ROADS.map((r) => ({ axis: "z" as const, min: r.z - r.w / 2, max: r.z + r.w / 2 })),
 ];
+
+// Helper to check if a coordinate falls on or too close to any road asphalt
+export function isPointOnRoad(x: number, z: number, margin = 1.0): boolean {
+  for (const r of NS_ROADS) {
+    if (Math.abs(x - r.x) < r.w / 2 + margin && z >= r.z0 - margin && z <= r.z1 + margin) {
+      return true;
+    }
+  }
+  for (const r of EW_ROADS) {
+    if (Math.abs(z - r.z) < r.w / 2 + margin && x >= r.x0 - margin && x <= r.x1 + margin) {
+      return true;
+    }
+  }
+  return false;
+}
 
 // valid intersection nodes (where an NS road crosses an EW road) + lane offsets
 const NS_X = NS_ROADS.map((r) => r.x);
@@ -440,71 +477,77 @@ function buildSidewalks(g: THREE.Group) {
   }
 }
 
-function makeTurkishFlagTexture(): THREE.CanvasTexture {
-  const c = document.createElement("canvas");
-  c.width = 300;
-  c.height = 200;
-  const x = c.getContext("2d")!;
-  x.fillStyle = "#E30A17";
-  x.fillRect(0, 0, 300, 200);
-  // crescent: official proportions (white disc r=G/2, carve disc offset G/2,
-  // star outer r=G/4 at distance G) — crescent tilted 90° as requested
-  x.save();
-  x.translate(50, 100);
-  x.rotate((90 * Math.PI) / 180);
-  x.translate(-50, -100);
-  x.fillStyle = "#ffffff";
-  x.beginPath();
-  x.arc(50, 100, 50, 0, Math.PI * 2);
-  x.fill();
-  x.fillStyle = "#E30A17";
-  x.beginPath();
-  x.arc(100, 100, 50, 0, Math.PI * 2);
-  x.fill();
-  x.restore();
-  // star (realistic size + distance from the crescent)
-  drawStar(x, 150, 100, 5, 25, 10);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function drawStar(
+function drawTurkishStar(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
-  spikes: number,
-  outer: number,
-  inner: number,
+  r: number,
+  angle = Math.PI,
 ) {
-  let rot = -Math.PI / 2;
-  const step = Math.PI / spikes;
+  const step = Math.PI / 5;
+  const innerR = r * 0.381966;
   ctx.beginPath();
-  ctx.moveTo(cx + Math.cos(rot) * outer, cy + Math.sin(rot) * outer);
-  for (let i = 0; i < spikes; i++) {
-    rot += step;
-    ctx.lineTo(cx + Math.cos(rot) * inner, cy + Math.sin(rot) * inner);
-    rot += step;
-    ctx.lineTo(cx + Math.cos(rot) * outer, cy + Math.sin(rot) * outer);
+  for (let i = 0; i < 10; i++) {
+    const a = angle + i * step;
+    const rad = i % 2 === 0 ? r : innerR;
+    const px = cx + Math.cos(a) * rad;
+    const py = cy + Math.sin(a) * rad;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
   }
   ctx.closePath();
   ctx.fillStyle = "#ffffff";
   ctx.fill();
 }
 
+function makeTurkishFlagTexture(): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = 600;
+  c.height = 400;
+  const x = c.getContext("2d")!;
+  
+  // Background Red
+  x.fillStyle = "#E30A17";
+  x.fillRect(0, 0, 600, 400);
+
+  // Official Turkish Flag Proportions (Aspect ratio 1.5 : 1)
+  // Height H = 400
+  // 1. Outer White Circle (M1: x = 200, y = 200, r = 100)
+  x.fillStyle = "#ffffff";
+  x.beginPath();
+  x.arc(200, 200, 100, 0, Math.PI * 2);
+  x.fill();
+
+  // 2. Inner Red Circle (M2: x = 225, y = 200, r = 80)
+  x.fillStyle = "#E30A17";
+  x.beginPath();
+  x.arc(225, 200, 80, 0, Math.PI * 2);
+  x.fill();
+
+  // 3. Five-Pointed Star (Center: x = 360, y = 200, outer r = 50, one tip points directly left to crescent opening)
+  drawTurkishStar(x, 360, 200, 50, Math.PI);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 // hang a Turkish flag banner on a building's blank facade (local -x face)
 function addTurkishFlag(g: THREE.Group, bw: number, h: number) {
-  const H = Math.min(h - 4, 3.6);
+  const H = Math.min(h - 4, 3.8);
   const W = H * 1.5;
   const flag = new THREE.Mesh(
     new THREE.PlaneGeometry(W, H),
     new THREE.MeshStandardMaterial({
       map: makeTurkishFlagTexture(),
       side: THREE.DoubleSide,
-      roughness: 0.85,
+      roughness: 0.75,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     }),
   );
-  flag.position.set(-bw / 2 - 0.08, h - H / 2 - 1.2, 0);
+  flag.position.set(-bw / 2 - 0.12, h - H / 2 - 1.2, 0);
   flag.rotation.y = -Math.PI / 2;
   flag.castShadow = false;
   g.add(flag);
@@ -513,27 +556,28 @@ function addTurkishFlag(g: THREE.Group, bw: number, h: number) {
 // full-facade Turkish flag with crescent on TOP and star on the BOTTOM
 function makeTurkishFlagVertTexture(): THREE.CanvasTexture {
   const c = document.createElement("canvas");
-  c.width = 200;
-  c.height = 300;
+  c.width = 400;
+  c.height = 600;
   const x = c.getContext("2d")!;
   x.fillStyle = "#E30A17";
-  x.fillRect(0, 0, 200, 300);
-  // crescent on TOP, star BELOW, official proportions, crescent tilted 90°
-  x.save();
-  x.translate(100, 105);
-  x.rotate(0);
-  x.translate(-100, -105);
+  x.fillRect(0, 0, 400, 600);
+
+  // Vertical hanging banner: crescent on top opening downwards
+  // 1. Outer White Circle (M1: x = 200, y = 210, r = 100)
   x.fillStyle = "#ffffff";
   x.beginPath();
-  x.arc(100, 105, 50, 0, Math.PI * 2);
+  x.arc(200, 210, 100, 0, Math.PI * 2);
   x.fill();
+
+  // 2. Inner Red Circle (M2: x = 200, y = 235, r = 80)
   x.fillStyle = "#E30A17";
   x.beginPath();
-  x.arc(100, 155, 50, 0, Math.PI * 2);
+  x.arc(200, 235, 80, 0, Math.PI * 2);
   x.fill();
-  x.restore();
-  // star below, realistic size and distance (centre 100 px below the crescent)
-  drawStar(x, 100, 205, 5, 25, 10);
+
+  // 3. Five-Pointed Star (Center: x = 200, y = 370, outer r = 50, one tip points upwards towards crescent)
+  drawTurkishStar(x, 200, 370, 50, -Math.PI / 2);
+
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -545,71 +589,189 @@ function addTurkishFlagFull(g: THREE.Group, bw: number, bd: number, h: number) {
     new THREE.MeshStandardMaterial({
       map: makeTurkishFlagVertTexture(),
       side: THREE.DoubleSide,
-      roughness: 0.85,
+      roughness: 0.75,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     }),
   );
-  flag.position.set(0, h / 2, -bd / 2 - 0.06);
+  flag.position.set(0, h / 2, -bd / 2 - 0.12);
   flag.rotation.y = Math.PI;
   flag.castShadow = false;
   g.add(flag);
 }
 
-// enclose a parcel rectangle with a wooden fence + a gate on the south side
+// Grand rustic wooden ranch/farm gate + 3-rail perimeter fencing for A11·P2
 function addPlotFence(g: THREE.Group, r: { x0: number; x1: number; z0: number; z1: number }) {
-  const post = mat(0x6d4c41, 0.8);
-  const rail = mat(0x8d6e63, 0.85);
-  const gateM = mat(0x5d4037, 0.8);
-  const x0 = r.x0;
-  const x1 = r.x1;
-  const z0 = r.z0;
-  const z1 = r.z1;
-  const GAP = 4;
-  const gapCx = gapCenter(x0, x1);
+  const postM = mat(0x5c3d28, 0.85); // Dark rustic timber
+  const railM = mat(0x7a5230, 0.85); // Weathered wooden rails
+  const gateM = mat(0x6e482b, 0.8);
+  const ironM = mat(0x222629, 0.4, 0.85); // Iron hinges & hardware
+  const lanternM = mat(0xfff3c4, 0.2);
+  lanternM.emissive = new THREE.Color(0xffaa22);
+  lanternM.emissiveIntensity = 0.85;
 
-  const postsX = (z: number) => {
-    for (let x = x0; x <= x1 + 0.01; x += 6) g.add(box(0.3, 1.8, 0.3, post, x, 0.9, z));
+  const x0 = r.x0 + 0.3;
+  const x1 = r.x1 - 0.3;
+  const z0 = r.z0 + 0.3;
+  const z1 = r.z1 - 0.3;
+  
+  // Grand Entrance Gate Position (facing south main road)
+  const GAP = 7.5; // Wide gate opening
+  const gapCx = -65; // Balanced central-east entrance along the front road
+
+  // 1. South fence (with gate gap)
+  const postsX = (z: number, excludeMinX = Infinity, excludeMaxX = -Infinity) => {
+    for (let x = x0; x <= x1 + 0.05; x += 4.5) {
+      if (x >= excludeMinX && x <= excludeMaxX) continue;
+      g.add(cyl(0.14, 0.15, 1.7, postM, x, 0.85, z, 8));
+      // Pointed decorative post cap
+      g.add(cyl(0.02, 0.15, 0.2, postM, x, 1.8, z, 8));
+    }
   };
   const postsZ = (x: number) => {
-    for (let z = z0; z <= z1 + 0.01; z += 6) g.add(box(0.3, 1.8, 0.3, post, x, 0.9, z));
+    for (let z = z0; z <= z1 + 0.05; z += 4.5) {
+      g.add(cyl(0.14, 0.15, 1.7, postM, x, 0.85, z, 8));
+      g.add(cyl(0.02, 0.15, 0.2, postM, x, 1.8, z, 8));
+    }
   };
   const railX = (xs: number, xe: number, z: number) => {
     const len = xe - xs;
     if (len <= 0) return;
     const cx = (xs + xe) / 2;
-    g.add(box(len, 0.12, 0.12, rail, cx, 0.6, z));
-    g.add(box(len, 0.12, 0.12, rail, cx, 1.4, z));
+    g.add(box(len, 0.1, 0.08, railM, cx, 0.5, z));
+    g.add(box(len, 0.1, 0.08, railM, cx, 1.0, z));
+    g.add(box(len, 0.1, 0.08, railM, cx, 1.5, z));
   };
   const railZ = (zs: number, ze: number, x: number) => {
     const len = ze - zs;
     if (len <= 0) return;
     const cz = (zs + ze) / 2;
-    g.add(box(0.12, 0.12, len, rail, x, 0.6, cz));
-    g.add(box(0.12, 0.12, len, rail, x, 1.4, cz));
+    g.add(box(0.08, 0.1, len, railM, x, 0.5, cz));
+    g.add(box(0.08, 0.1, len, railM, x, 1.0, cz));
+    g.add(box(0.08, 0.1, len, railM, x, 1.5, cz));
   };
 
-  // south side (gate gap in the middle)
-  postsX(z0);
+  // South side: fence on left and right of the grand gate
+  postsX(z0, gapCx - GAP / 2 - 0.5, gapCx + GAP / 2 + 0.5);
   railX(x0, gapCx - GAP / 2, z0);
   railX(gapCx + GAP / 2, x1, z0);
-  // north side
+
+  // North side
   postsX(z1);
   railX(x0, x1, z1);
-  // west + east sides
+
+  // West + East sides
   postsZ(x0);
   railZ(z0, z1, x0);
   postsZ(x1);
   railZ(z0, z1, x1);
 
-  // gate: two pillars + two leaves
-  g.add(box(0.4, 2.2, 0.4, post, gapCx - GAP / 2, 1.1, z0));
-  g.add(box(0.4, 2.2, 0.4, post, gapCx + GAP / 2, 1.1, z0));
-  const leafW = GAP / 2 - 0.2;
-  g.add(box(leafW, 1.7, 0.12, gateM, gapCx - GAP / 4, 0.95, z0 + 0.12));
-  g.add(box(leafW, 1.7, 0.12, gateM, gapCx + GAP / 4, 0.95, z0 + 0.12));
-}
+  // ── 2. BÜYÜKÇE ÇİFTLİK KAPISI (Grand Rustic Ranch Gate) ──
+  const pL = gapCx - GAP / 2;
+  const pR = gapCx + GAP / 2;
+  const gateH = 5.2;
 
-function gapCenter(a: number, b: number): number {
-  return (a + b) / 2;
+  // Massive timber gate pillars
+  g.add(cyl(0.32, 0.36, gateH, postM, pL, gateH / 2, z0, 10));
+  g.add(cyl(0.32, 0.36, gateH, postM, pR, gateH / 2, z0, 10));
+  // Pillar stone bases
+  g.add(box(1.0, 0.6, 1.0, mat(0x757575, 0.9), pL, 0.3, z0));
+  g.add(box(1.0, 0.6, 1.0, mat(0x757575, 0.9), pR, 0.3, z0));
+
+  // Heavy overhead arch crossbeam
+  const archW = GAP + 1.6;
+  g.add(box(archW, 0.45, 0.45, postM, gapCx, gateH - 0.2, z0));
+  // Lower reinforcement beam
+  g.add(box(archW, 0.3, 0.3, postM, gapCx, gateH - 1.0, z0));
+
+  // Corner angle braces
+  for (const [side, px] of [[1, pL], [-1, pR]] as const) {
+    const brace = box(1.8, 0.22, 0.22, postM, px + side * 0.7, gateH - 0.7, z0);
+    brace.rotation.z = side * 0.78;
+    g.add(brace);
+  }
+
+  // Wooden Arch Title Signboard: "🌾 KASABA ÇİFTLİĞİ 🌾"
+  const signW = GAP * 0.75;
+  const signH = 1.0;
+  g.add(box(signW, signH, 0.12, mat(0x4a2e18, 0.85), gapCx, gateH + 0.35, z0));
+  g.add(box(signW + 0.2, 0.12, 0.16, postM, gapCx, gateH + 0.35 + signH / 2, z0)); // sign roof trim
+  g.add(box(signW + 0.2, 0.12, 0.16, postM, gapCx, gateH + 0.35 - signH / 2, z0));
+
+  // Canvas texture for farm sign text
+  const signCanvas = document.createElement("canvas");
+  signCanvas.width = 512;
+  signCanvas.height = 128;
+  const sCtx = signCanvas.getContext("2d");
+  if (sCtx) {
+    sCtx.fillStyle = "#4a2e18";
+    sCtx.fillRect(0, 0, 512, 128);
+    sCtx.strokeStyle = "#d4a840";
+    sCtx.lineWidth = 6;
+    sCtx.strokeRect(8, 8, 496, 112);
+    sCtx.fillStyle = "#fff8e7";
+    sCtx.font = "bold 44px sans-serif";
+    sCtx.textAlign = "center";
+    sCtx.textBaseline = "middle";
+    sCtx.fillText("🌾 ÇİFTLİK 🌾", 256, 64);
+  }
+  const signTex = new THREE.CanvasTexture(signCanvas);
+  signTex.colorSpace = THREE.SRGBColorSpace;
+  const signMat = new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.7 });
+  const signPlate = new THREE.Mesh(new THREE.PlaneGeometry(signW * 0.95, signH * 0.85), signMat);
+  signPlate.position.set(gapCx, gateH + 0.35, z0 - 0.07);
+  signPlate.rotation.y = Math.PI;
+  g.add(signPlate);
+  const signPlateBack = new THREE.Mesh(new THREE.PlaneGeometry(signW * 0.95, signH * 0.85), signMat);
+  signPlateBack.position.set(gapCx, gateH + 0.35, z0 + 0.07);
+  g.add(signPlateBack);
+
+  // Twin Hanging Lanterns on gateposts
+  for (const px of [pL, pR]) {
+    g.add(cyl(0.04, 0.04, 0.8, ironM, px, gateH - 0.4, z0 + 0.4, 6)); // arm
+    g.add(box(0.3, 0.4, 0.3, ironM, px, gateH - 0.85, z0 + 0.4)); // frame
+    g.add(box(0.2, 0.28, 0.2, lanternM, px, gateH - 0.85, z0 + 0.4)); // light
+  }
+
+  // Double Rustic Wooden Gate Doors (open/ajar for vehicle & player access)
+  const leafW = (GAP - 0.4) / 2;
+  const leafH = 2.4;
+  
+  // Left Gate Leaf (swung slightly inward)
+  const gateLeft = new THREE.Group();
+  gateLeft.position.set(pL + 0.2, 0, z0);
+  gateLeft.rotation.y = 0.5; // open angle
+  // Outer frame
+  gateLeft.add(box(leafW, 0.16, 0.1, gateM, leafW / 2, 0.3, 0));
+  gateLeft.add(box(leafW, 0.16, 0.1, gateM, leafW / 2, leafH / 2, 0));
+  gateLeft.add(box(leafW, 0.16, 0.1, gateM, leafW / 2, leafH, 0));
+  gateLeft.add(box(0.16, leafH, 0.1, gateM, 0.1, leafH / 2, 0));
+  gateLeft.add(box(0.16, leafH, 0.1, gateM, leafW - 0.1, leafH / 2, 0));
+  // Diagonal cross-brace (Z shape)
+  const diagL = box(Math.hypot(leafW, leafH * 0.5), 0.14, 0.08, gateM, leafW / 2, leafH * 0.4, 0);
+  diagL.rotation.z = Math.atan2(leafH * 0.5, leafW);
+  gateLeft.add(diagL);
+  // Iron hinges
+  gateLeft.add(box(0.4, 0.08, 0.14, ironM, 0.2, leafH * 0.25, 0));
+  gateLeft.add(box(0.4, 0.08, 0.14, ironM, 0.2, leafH * 0.75, 0));
+  g.add(gateLeft);
+
+  // Right Gate Leaf (swung inward)
+  const gateRight = new THREE.Group();
+  gateRight.position.set(pR - 0.2, 0, z0);
+  gateRight.rotation.y = -0.5; // open angle
+  gateRight.add(box(leafW, 0.16, 0.1, gateM, -leafW / 2, 0.3, 0));
+  gateRight.add(box(leafW, 0.16, 0.1, gateM, -leafW / 2, leafH / 2, 0));
+  gateRight.add(box(leafW, 0.16, 0.1, gateM, -leafW / 2, leafH, 0));
+  gateRight.add(box(0.16, leafH, 0.1, gateM, -0.1, leafH / 2, 0));
+  gateRight.add(box(0.16, leafH, 0.1, gateM, -leafW + 0.1, leafH / 2, 0));
+  const diagR = box(Math.hypot(leafW, leafH * 0.5), 0.14, 0.08, gateM, -leafW / 2, leafH * 0.4, 0);
+  diagR.rotation.z = -Math.atan2(leafH * 0.5, leafW);
+  gateRight.add(diagR);
+  gateRight.add(box(0.4, 0.08, 0.14, ironM, -0.2, leafH * 0.25, 0));
+  gateRight.add(box(0.4, 0.08, 0.14, ironM, -0.2, leafH * 0.75, 0));
+  g.add(gateRight);
 }
 
 const STORAGE_KEY_BUILDINGS = "hamburgerci_custom_buildings";
@@ -649,10 +811,40 @@ export function loadSavedBuildings(): any[] | null {
 }
 
 export function updateBuildingCollider(anim: CityAnim, b: BuildingInfo) {
-  anim.colliders = anim.colliders.filter((c) => c.id !== b.id);
+  anim.colliders = anim.colliders.filter((c) => c.id !== b.id && (!c.id || !c.id.startsWith(b.id + "_")));
   if (b.deleted) return;
   // parking lots don't block vehicles from driving over them
   if (b.type === "parking") return;
+
+  if (b.type === "gas_station") {
+    const isRot = Math.abs(Math.sin(b.face)) > 0.5;
+    const cos = Math.cos(b.face);
+    const sin = Math.sin(b.face);
+
+    const subBoxes = [
+      { idSuffix: "_store", lx: 0, lz: -10, lw: 10, ld: 3 },
+      { idSuffix: "_pumps_l", lx: -6.5, lz: 0, lw: 2.5, ld: 12 },
+      { idSuffix: "_pumps_r", lx: 6.5, lz: 0, lw: 2.5, ld: 12 },
+    ];
+
+    for (const box of subBoxes) {
+      const rx = box.lx * cos - box.lz * sin;
+      const rz = box.lx * sin + box.lz * cos;
+      const absX = b.x + rx;
+      const absZ = b.z + rz;
+      const effW = isRot ? box.ld : box.lw;
+      const effD = isRot ? box.lw : box.ld;
+      anim.colliders.push({
+        id: b.id + box.idSuffix,
+        minX: absX - effW / 2,
+        maxX: absX + effW / 2,
+        minZ: absZ - effD / 2,
+        maxZ: absZ + effD / 2,
+      });
+    }
+    return;
+  }
+
   const isRot = Math.abs(Math.sin(b.face)) > 0.5;
   const bw = b.w * 0.82;
   const bd = b.d * 0.78;
@@ -679,33 +871,54 @@ export function makeCustomParkingLot(b: { id: string; x: number; z: number; w: n
   const rowCount = Math.max(1, Math.ceil(cap / carsPerRow));
   const padW = b.w;
   const padD = b.d;
-  const asphalt = mat(0x2b3036, 0.95);
-  const line = mat(0xe8e4da, 0.7);
-  line.emissive = new THREE.Color(0x222222);
-  line.emissiveIntensity = 0.05;
+  const asphalt = mat(0x24282e, 0.95);
+  const lineMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.5,
+    emissive: new THREE.Color(0xffffff),
+    emissiveIntensity: 0.25,
+  });
+  lineMat.polygonOffset = true;
+  lineMat.polygonOffsetFactor = -3;
+  lineMat.polygonOffsetUnits = -3;
 
-  // Ground asphalt pad
-  g.add(planeY(padW, padD, asphalt, 0, 0.013, 0));
+  const curbMat = mat(0x9098a0, 0.8);
+  const bumperMat = mat(0xdbe0e8, 0.8);
+
+  // Ground asphalt pad — elevated to sit cleanly above both grass and farm soil (0.04)
+  g.add(box(padW, 0.08, padD, asphalt, 0, 0.045, 0, false, true));
+
+  // Concrete curbs around perimeter
+  g.add(box(padW + 0.3, 0.18, 0.28, curbMat, 0, 0.1, -padD / 2));
+  g.add(box(padW + 0.3, 0.18, 0.28, curbMat, 0, 0.1, padD / 2));
+  g.add(box(0.28, 0.18, padD + 0.3, curbMat, -padW / 2, 0.1, 0));
+  g.add(box(0.28, 0.18, padD + 0.3, curbMat, padW / 2, 0.1, 0));
 
   // Outer border lines
-  g.add(planeY(padW, 0.12, line, 0, 0.02, -padD / 2));
-  g.add(planeY(padW, 0.12, line, 0, 0.02, padD / 2));
-  g.add(planeY(0.12, padD, line, -padW / 2, 0.02, 0));
-  g.add(planeY(0.12, padD, line, padW / 2, 0.02, 0));
+  g.add(planeY(padW - 0.6, 0.14, lineMat, 0, 0.088, -padD / 2 + 0.35));
+  g.add(planeY(padW - 0.6, 0.14, lineMat, 0, 0.088, padD / 2 - 0.35));
+  g.add(planeY(0.14, padD - 0.6, lineMat, -padW / 2 + 0.35, 0.088, 0));
+  g.add(planeY(0.14, padD - 0.6, lineMat, padW / 2 - 0.35, 0.088, 0));
 
   // Parking sign with "P"
-  const signPole = box(0.12, 2.4, 0.12, mat(0x444444, 0.8), -padW / 2 + 0.6, 1.2, -padD / 2 + 0.6);
+  const signPole = box(0.12, 2.6, 0.12, mat(0x444444, 0.8), -padW / 2 + 0.8, 1.3, -padD / 2 + 0.8);
   g.add(signPole);
-  const pSign = box(0.7, 0.7, 0.1, mat(0x1976d2, 0.5), -padW / 2 + 0.6, 2.4, -padD / 2 + 0.6);
+  const pSign = box(0.7, 0.7, 0.1, mat(0x1976d2, 0.5), -padW / 2 + 0.8, 2.5, -padD / 2 + 0.8);
   g.add(pSign);
 
-  // Divider lines between parking bays
+  // Divider lines & wheel stop bumpers between parking bays
   const rowSpacing = padD / rowCount;
   for (let r = 0; r < rowCount; r++) {
     const rowZ = -padD / 2 + (r + 0.5) * rowSpacing;
     for (let i = 0; i <= carsPerRow; i++) {
       const bayX = -padW / 2 + (i * padW) / carsPerRow;
-      g.add(planeY(0.08, rowSpacing * 0.8, line, bayX, 0.02, rowZ));
+      g.add(planeY(0.12, rowSpacing * 0.85, lineMat, bayX, 0.088, rowZ));
+    }
+    // Concrete wheel bumpers
+    for (let i = 0; i < carsPerRow; i++) {
+      const bayCenterX = -padW / 2 + ((i + 0.5) * padW) / carsPerRow;
+      const bumperZ = rowZ + (r % 2 === 0 ? -rowSpacing * 0.38 : rowSpacing * 0.38);
+      g.add(box((padW / carsPerRow) * 0.65, 0.14, 0.16, bumperMat, bayCenterX, 0.12, bumperZ));
     }
   }
 
@@ -714,16 +927,27 @@ export function makeCustomParkingLot(b: { id: string; x: number; z: number; w: n
 
 export function registerParkingSpots(anim: CityAnim) {
   const spots: { x: number; z: number; ry: number }[] = [];
-  // default lot
-  const cx = 12, cz = -4.5;
-  const rows = [cz - 7.5, cz - 4.5, cz - 1.5, cz + 1.5];
-  const faces = [-Math.PI / 2, Math.PI / 2];
-  for (let r = 0; r < rows.length; r++) {
-    for (let i = 0; i < 4; i++) {
-      spots.push({ x: cx - 3 + i * 2, z: rows[r], ry: faces[r % 2] });
-    }
+  
+  // ── Default Expanded Restaurant Parking Lot (Side + Back of Shop) ──
+  // 1) Side Lot (East of Shop, X ≈ 10.5 & 16.5)
+  const sideZRows = [2.2, -0.8, -3.8];
+  for (const sz of sideZRows) {
+    // West-facing bay (towards shop)
+    spots.push({ x: 10.5, z: sz, ry: -Math.PI / 2 });
+    // East-facing bay (towards east border)
+    spots.push({ x: 16.5, z: sz, ry: Math.PI / 2 });
   }
-  // custom lots
+
+  // 2) Back Lot (North / Behind Shop, Z ≈ -11.0 & -18.0)
+  const backXCols = [-5.5, -2.5, 0.5, 3.5, 6.5, 9.5, 12.5, 15.5];
+  for (const bx of backXCols) {
+    // South-facing bay (towards shop rear)
+    spots.push({ x: bx, z: -11.0, ry: 0 });
+    // North-facing bay (towards north border)
+    spots.push({ x: bx, z: -18.0, ry: Math.PI });
+  }
+
+  // ── Custom Built Lots from City Editor ──
   for (const b of anim.buildings.values()) {
     if (b.deleted || b.type !== "parking") continue;
     const cap = b.capacity ?? 8;
@@ -761,8 +985,8 @@ export function removeBuildingById(anim: CityAnim, id: string): boolean {
 export function moveBuildingById(anim: CityAnim, id: string, dx: number, dz: number): boolean {
   const b = anim.buildings.get(id);
   if (!b || b.deleted || !b.group) return false;
-  b.x += dx;
-  b.z += dz;
+  b.x = Math.round((b.x + dx) * 2) / 2;
+  b.z = Math.round((b.z + dz) * 2) / 2;
   b.group.position.set(b.x, 0, b.z);
   updateBuildingCollider(anim, b);
   registerParkingSpots(anim);
@@ -797,10 +1021,11 @@ export function addCustomBuilding(anim: CityAnim, x: number, z: number, w = 8, d
   if (!anim.blocksGroup) return null;
   const id = "custom_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
   const seed = Math.floor(Math.random() * 100);
+  const snapped = snapToNearbyBuildings(anim, x, z, w, d);
   const bInfo: BuildingInfo = {
     id,
-    x,
-    z,
+    x: snapped.x,
+    z: snapped.z,
     w,
     d,
     face: 0,
@@ -817,17 +1042,80 @@ export function addCustomBuilding(anim: CityAnim, x: number, z: number, w = 8, d
   return bInfo;
 }
 
+// Magnetic alignment / grid snapping helper
+export function snapToNearbyBuildings(
+  anim: CityAnim,
+  x: number,
+  z: number,
+  w: number,
+  d: number,
+  ignoreId?: string,
+  threshold = 4.0,
+): { x: number; z: number } {
+  let bestX = Math.round(x * 2) / 2; // snap to 0.5m grid
+  let bestZ = Math.round(z * 2) / 2;
+  let minDx = threshold;
+  let minDz = threshold;
+
+  for (const b of anim.buildings.values()) {
+    if (b.deleted || (ignoreId && b.id === ignoreId)) continue;
+
+    // 1. Center alignment (same row or column)
+    if (Math.abs(x - b.x) < minDx) {
+      minDx = Math.abs(x - b.x);
+      bestX = b.x;
+    }
+    if (Math.abs(z - b.z) < minDz) {
+      minDz = Math.abs(z - b.z);
+      bestZ = b.z;
+    }
+
+    // 2. Edge-to-edge flush snapping
+    // Right adjacent
+    const rightAdjX = b.x + (b.w + w) / 2;
+    if (Math.abs(x - rightAdjX) < minDx) {
+      minDx = Math.abs(x - rightAdjX);
+      bestX = rightAdjX;
+    }
+    // Left adjacent
+    const leftAdjX = b.x - (b.w + w) / 2;
+    if (Math.abs(x - leftAdjX) < minDx) {
+      minDx = Math.abs(x - leftAdjX);
+      bestX = leftAdjX;
+    }
+
+    // Top adjacent
+    const topAdjZ = b.z - (b.d + d) / 2;
+    if (Math.abs(z - topAdjZ) < minDz) {
+      minDz = Math.abs(z - topAdjZ);
+      bestZ = topAdjZ;
+    }
+    // Bottom adjacent
+    const btmAdjZ = b.z + (b.d + d) / 2;
+    if (Math.abs(z - btmAdjZ) < minDz) {
+      minDz = Math.abs(z - btmAdjZ);
+      bestZ = btmAdjZ;
+    }
+  }
+
+  return { x: bestX, z: bestZ };
+}
+
 export function addCustomParkingLot(anim: CityAnim, x: number, z: number, capacity = 8): BuildingInfo | null {
   if (!anim.blocksGroup) return null;
   const id = "lot_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
   const carsPerRow = 4;
   const rowCount = Math.max(1, Math.ceil(capacity / carsPerRow));
-  const w = 9.2;
-  const d = rowCount * 5.2;
+  const w = 10.0;
+  const d = rowCount * 5.0;
+
+  // Auto-snap to nearest building/parking lot edge or grid
+  const snapped = snapToNearbyBuildings(anim, x, z, w, d);
+
   const bInfo: BuildingInfo = {
     id,
-    x,
-    z,
+    x: snapped.x,
+    z: snapped.z,
     w,
     d,
     face: 0,
@@ -840,6 +1128,716 @@ export function addCustomParkingLot(anim: CityAnim, x: number, z: number, capaci
   anim.blocksGroup.add(grp);
   anim.buildings.set(id, bInfo);
   registerParkingSpots(anim);
+  saveCityBuildings(anim);
+  return bInfo;
+}
+
+export function makeCustomLamp(b: { id: string; x: number; z: number; face?: number }): THREE.Group {
+  const g = new THREE.Group();
+  g.userData.buildingId = b.id;
+  g.userData.isLamp = true;
+  g.position.set(b.x, 0, b.z);
+  g.rotation.y = b.face ?? 0;
+
+  const pole = mat(0x37474f, 0.5, 0.55);
+  const head = mat(0xfff8e1, 0.4);
+  head.emissive = new THREE.Color(0xffe082);
+  head.emissiveIntensity = 0.25;
+
+  const poolCanvas = document.createElement("canvas");
+  poolCanvas.width = 128;
+  poolCanvas.height = 128;
+  const pctx = poolCanvas.getContext("2d")!;
+  const grad = pctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grad.addColorStop(0, "rgba(255,226,138,0.55)");
+  grad.addColorStop(0.25, "rgba(255,216,100,0.35)");
+  grad.addColorStop(0.55, "rgba(255,200,80,0.12)");
+  grad.addColorStop(1, "rgba(255,180,60,0.0)");
+  pctx.fillStyle = grad;
+  pctx.fillRect(0, 0, 128, 128);
+  const poolTex = new THREE.CanvasTexture(poolCanvas);
+
+  const poolMat = new THREE.MeshBasicMaterial({
+    map: poolTex,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+
+  g.add(cyl(0.08, 0.12, 4.0, pole, 0, 2.0, 0, 8));
+  g.add(box(0.1, 0.1, 1.0, pole, 0, 3.95, 0.4, false, false));
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), head);
+  bulb.position.set(0, 3.85, 0.85);
+  g.add(bulb);
+
+  // Warm street illumination PointLight
+  const pl = new THREE.PointLight(0xffe088, 0, 18, 1.6);
+  pl.position.set(0, 3.8, 0.85);
+  pl.userData.isStreetLamp = true;
+  g.add(pl);
+
+  // Radial ground light pool
+  const lightPool = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), poolMat);
+  lightPool.rotation.x = -Math.PI / 2;
+  lightPool.position.set(0, 0.04, 0.85);
+  lightPool.visible = false;
+  lightPool.userData.isStreetLampPool = true;
+  g.add(lightPool);
+
+  return g;
+}
+
+export function makeCustomTree(b: { id: string; x: number; z: number; seed?: number }): THREE.Group {
+  const g = new THREE.Group();
+  g.userData.buildingId = b.id;
+  g.userData.isTree = true;
+  g.position.set(b.x, 0, b.z);
+
+  const trunk = mat(0x5d4037, 0.9);
+  const leafA = mat(0x5d8a4a, 0.88);
+  const leafB = mat(0x4a6b3c, 0.9);
+  const pine = mat(0x3e6b4a, 0.9);
+  const isPine = (b.seed ?? 0) % 2 === 1;
+
+  if (isPine) {
+    g.add(cyl(0.1, 0.15, 1.4, trunk, 0, 0.7, 0, 8));
+    for (let i = 0; i < 3; i++) {
+      const c = new THREE.Mesh(new THREE.ConeGeometry(0.7 - i * 0.15, 1.2, 10), pine);
+      c.position.y = 1.35 + i * 0.65;
+      c.castShadow = true;
+      g.add(c);
+    }
+  } else {
+    g.add(cyl(0.14, 0.18, 1.6, trunk, 0, 0.8, 0, 8));
+    const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.2, 12, 10), leafA);
+    canopy.position.y = 2.4;
+    g.add(canopy);
+    const leaf = new THREE.Mesh(new THREE.SphereGeometry(1.0, 10, 8), leafB);
+    leaf.position.y = 2.0;
+    g.add(leaf);
+  }
+  return g;
+}
+
+// Helper to create a simple rectangular building group
+export function makeBuildingGroup(b: { id: string; x: number; z: number; w: number; d: number; face?: number }, color: number, height: number, extra?: (g: THREE.Group) => void): THREE.Group {
+  const g = new THREE.Group();
+  g.userData.buildingId = b.id;
+  g.position.set(b.x, 0, b.z);
+  g.rotation.y = b.face ?? 0;
+  const matBase = mat(color, 0.9);
+  g.add(box(b.w, height, b.d, matBase, 0, height / 2, 0, false, true));
+  if (extra) extra(g);
+  return g;
+}
+
+function makeGasStationGroundTexture(): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = 1024;
+  c.height = 1024;
+  const ctx = c.getContext("2d")!;
+
+  // Dark asphalt background
+  ctx.fillStyle = "#26272b";
+  ctx.fillRect(0, 0, 1024, 1024);
+
+  // Subtle asphalt texture grain
+  ctx.fillStyle = "rgba(255, 255, 255, 0.03)";
+  for (let i = 0; i < 4000; i++) {
+    ctx.fillRect(Math.random() * 1024, Math.random() * 1024, 2, 2);
+  }
+
+  // Yellow markings style
+  ctx.fillStyle = "#f59e0b";
+  ctx.strokeStyle = "#f59e0b";
+  ctx.lineWidth = 12;
+
+  // ENTRY Arrow & Text (Left Entrance)
+  ctx.beginPath();
+  ctx.moveTo(180, 840);
+  ctx.lineTo(180, 940);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(180, 830);
+  ctx.lineTo(130, 890);
+  ctx.lineTo(230, 890);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.font = "900 36px ui-sans-serif, system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("ENTRY", 180, 990);
+
+  // EXIT Arrow & Text (Right Exit)
+  ctx.beginPath();
+  ctx.moveTo(420, 840);
+  ctx.lineTo(420, 940);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(420, 830);
+  ctx.lineTo(370, 890);
+  ctx.lineTo(470, 890);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillText("EXIT", 420, 990);
+
+  // Pedestrian Crosswalk (Zebra Lines in front of store)
+  ctx.fillStyle = "#ffffff";
+  for (let x = 600; x <= 780; x += 32) {
+    ctx.fillRect(x, 420, 18, 90);
+  }
+
+  // Parking lines next to market
+  ctx.strokeStyle = "#f59e0b";
+  ctx.lineWidth = 8;
+  for (let y = 140; y <= 460; y += 100) {
+    ctx.beginPath();
+    ctx.moveTo(760, y);
+    ctx.lineTo(960, y);
+    ctx.stroke();
+  }
+
+  // Dashed lane boundary lines
+  ctx.setLineDash([24, 18]);
+  ctx.beginPath();
+  ctx.moveTo(980, 40);
+  ctx.lineTo(980, 980);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function makeGasStation(b: { id: string; x: number; z: number; w?: number; d?: number; face?: number }): THREE.Group {
+  const g = new THREE.Group();
+  g.userData.buildingId = b.id;
+  g.position.set(b.x, 0, b.z);
+  g.rotation.y = b.face ?? 0;
+
+  // Materials matching reference image
+  const white = mat(0xf8fafc, 0.5);
+  const storeWall = mat(0xe2e8f0, 0.7);
+  const red = mat(0xd32f2f, 0.4);
+  const darkTrim = mat(0x1e293b, 0.8);
+  const islandCurb = mat(0x94a3b8, 0.8);
+  const chrome = mat(0xd0d5dc, 0.2, 0.9);
+  const pumpBody = mat(0xf1f5f9, 0.5);
+  const pumpScreen = mat(0x0288d1, 0.3);
+  pumpScreen.emissive = new THREE.Color(0x0288d1);
+  pumpScreen.emissiveIntensity = 0.8;
+  const glass = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.1,
+    metalness: 0.8,
+    transparent: true,
+    opacity: 0.7,
+  });
+  const yellowBollard = mat(0xf57f17, 0.5);
+  const hoseMat = mat(0x111111, 0.95);
+
+  // Ground Pad (24 wide x 28 deep) with Canvas Texture for Entry/Exit/Zebra/Parking
+  const groundTex = makeGasStationGroundTexture();
+  const groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.9 });
+  const pad = new THREE.Mesh(new THREE.PlaneGeometry(24, 28), groundMat);
+  pad.rotation.x = -Math.PI / 2;
+  pad.position.set(0, 0.04, 0);
+  pad.receiveShadow = true;
+  g.add(pad);
+
+  // Perimeter Concrete Curbs
+  g.add(box(24.4, 0.18, 0.4, islandCurb, 0, 0.09, -14));
+  g.add(box(24.4, 0.18, 0.4, islandCurb, 0, 0.09, 14));
+  g.add(box(0.4, 0.18, 28, islandCurb, -12, 0.09, 0));
+  g.add(box(0.4, 0.18, 28, islandCurb, 12, 0.09, 0));
+
+  // ── 1. Modern Large Canopy Structure ──
+  const pillarH = 4.8;
+  const canopyW = 17;
+  const canopyD = 15;
+  const canopyY = pillarH + 0.3;
+
+  // Canopy Roof Top Deck
+  g.add(box(canopyW, 0.4, canopyD, white, -1.5, canopyY, 1));
+  // Bold Red Accent Fascia Band around Canopy
+  g.add(box(canopyW + 0.2, 0.6, 0.3, red, -1.5, canopyY, 1 - canopyD / 2));
+  g.add(box(canopyW + 0.2, 0.6, 0.3, red, -1.5, canopyY, 1 + canopyD / 2));
+  g.add(box(0.3, 0.6, canopyD + 0.2, red, -1.5 - canopyW / 2, canopyY, 1));
+  g.add(box(0.3, 0.6, canopyD + 0.2, red, -1.5 + canopyW / 2, canopyY, 1));
+
+  // Dark Trim accents on top and bottom of Fascia Band
+  g.add(box(canopyW + 0.3, 0.08, 0.35, darkTrim, -1.5, canopyY + 0.32, 1 - canopyD / 2));
+  g.add(box(canopyW + 0.3, 0.08, 0.35, darkTrim, -1.5, canopyY + 0.32, 1 + canopyD / 2));
+  g.add(box(canopyW + 0.3, 0.08, 0.35, darkTrim, -1.5, canopyY - 0.32, 1 - canopyD / 2));
+  g.add(box(canopyW + 0.3, 0.08, 0.35, darkTrim, -1.5, canopyY - 0.32, 1 + canopyD / 2));
+
+  // 4 Main Pillars (White body + Red base)
+  const pillarPositions: [number, number][] = [
+    [-7.5, -5],
+    [4.5, -5],
+    [-7.5, 7],
+    [4.5, 7],
+  ];
+
+  for (const [px, pz] of pillarPositions) {
+    // Upper White Pillar
+    g.add(box(0.45, pillarH - 1.0, 0.45, white, px, (pillarH + 1.0) / 2, pz));
+    // Lower Red Pillar Base
+    g.add(box(0.5, 1.0, 0.5, red, px, 0.5, pz));
+    // Yellow Protective Corner Guards around Pillars
+    for (const [dx, dz] of [[-0.4, -0.4], [0.4, -0.4], [-0.4, 0.4], [0.4, 0.4]]) {
+      g.add(cyl(0.06, 0.06, 0.6, yellowBollard, px + dx, 0.3, pz + dz, 8));
+    }
+  }
+
+  // ── 2. Fuel Islands & Dispensers ──
+  // Left Island Curb (X = -4.8) and Right Island Curb (X = 1.8)
+  g.add(box(1.8, 0.16, 14, islandCurb, -4.8, 0.08, 1));
+  g.add(box(1.8, 0.16, 14, islandCurb, 1.8, 0.08, 1));
+
+  // Fuel Pumps (Pumps 0, 1, 2 on Left Island; Pumps 3, 4, 5 on Right Island)
+  const makePump = (px: number, pz: number, id: number) => {
+    const pg = new THREE.Group();
+    pg.userData.pumpId = id;
+    pg.position.set(px, 0, pz);
+
+    // Pump Base
+    pg.add(box(0.8, 0.12, 0.6, darkTrim, 0, 0.14, 0));
+    // Pump Lower Red Body
+    pg.add(box(0.7, 0.7, 0.5, red, 0, 0.55, 0));
+    // Pump Upper White Body
+    pg.add(box(0.68, 0.85, 0.48, pumpBody, 0, 1.3, 0));
+    // Digital Fuel Screens (Front & Back)
+    pg.add(box(0.45, 0.32, 0.02, pumpScreen, 0, 1.45, -0.25));
+    pg.add(box(0.45, 0.32, 0.02, pumpScreen, 0, 1.45, 0.25));
+    // Nozzle Chrome Brackets
+    pg.add(box(0.08, 0.25, 0.08, chrome, -0.32, 1.1, -0.15));
+    pg.add(box(0.08, 0.25, 0.08, chrome, 0.32, 1.1, -0.15));
+    // Black Fuel Hoses
+    pg.add(cyl(0.03, 0.03, 0.85, hoseMat, -0.32, 0.7, -0.22, 6));
+    pg.add(cyl(0.03, 0.03, 0.85, hoseMat, 0.32, 0.7, -0.22, 6));
+    // Red Top Cap
+    pg.add(box(0.72, 0.12, 0.52, red, 0, 1.78, 0));
+
+    // Yellow Protective Steel U-Bollards on ends
+    for (const sideZ of [-0.6, 0.6]) {
+      pg.add(cyl(0.05, 0.05, 0.5, yellowBollard, -0.45, 0.35, sideZ, 8));
+      pg.add(cyl(0.05, 0.05, 0.5, yellowBollard, 0.45, 0.35, sideZ, 8));
+    }
+
+    g.add(pg);
+  };
+
+  // Left Island Pumps
+  makePump(-4.8, -4.5, 0);
+  makePump(-4.8, 1.0, 1);
+  makePump(-4.8, 6.5, 2);
+
+  // Right Island Pumps
+  makePump(1.8, -4.5, 3);
+  makePump(1.8, 1.0, 4);
+  makePump(1.8, 6.5, 5);
+
+  // ── 3. Convenience Store (Market Binası) in the Back Right ──
+  const storeX = 6.8;
+  const storeZ = -7.5;
+  const storeW = 9.5;
+  const storeH = 3.6;
+  const storeD = 7.0;
+
+  // Main Wall Box
+  g.add(box(storeW, storeH, storeD, storeWall, storeX, storeH / 2, storeZ, false, true));
+  // Flat White Roof
+  g.add(box(storeW + 0.4, 0.2, storeD + 0.4, white, storeX, storeH + 0.1, storeZ));
+  // Dark Trim on Roof Edges
+  g.add(box(storeW + 0.5, 0.1, storeD + 0.5, darkTrim, storeX, storeH + 0.22, storeZ));
+
+  // Red Accent Fascia Band across Front Canopy
+  g.add(box(storeW + 0.1, 0.45, 0.2, red, storeX, storeH - 0.3, storeZ + storeD / 2 + 0.08));
+
+  // Full Glass Front Façade
+  g.add(box(storeW - 1.2, storeH - 1.0, 0.1, glass, storeX, (storeH - 1.0) / 2 + 0.3, storeZ + storeD / 2 + 0.05));
+  // Black Window Frames
+  for (const fx of [-3.2, -1.0, 1.0, 3.2]) {
+    g.add(box(0.08, storeH - 1.0, 0.12, darkTrim, storeX + fx, (storeH - 1.0) / 2 + 0.3, storeZ + storeD / 2 + 0.06));
+  }
+
+  // Illuminated White Signboard above Entrance
+  const signBoard = mat(0xffffff, 0.2);
+  signBoard.emissive = new THREE.Color(0xffffff);
+  signBoard.emissiveIntensity = 0.4;
+  g.add(box(4.5, 0.65, 0.12, signBoard, storeX, storeH - 0.3, storeZ + storeD / 2 + 0.16));
+
+  // Yellow Wheel Stoppers for Parking Bays
+  for (const py of [-4.0, -1.5, 1.0]) {
+    g.add(box(0.2, 0.16, 1.6, yellowBollard, storeX + 2.5, 0.1, storeZ + py));
+  }
+
+  // ── Service road (yan yol): connects the station front (+Z side) to the main road ──
+  const asphalt = mat(0x3a3f46, 0.95);
+  const sr = new THREE.Mesh(new THREE.PlaneGeometry(7, 11), asphalt);
+  sr.rotation.x = -Math.PI / 2;
+  sr.position.set(0, 0.014, 12 + 5.5); // from front edge (z=12) out to z=23 (reaches the EW road at z=14)
+  sr.receiveShadow = true;
+  g.add(sr);
+
+  g.userData.type = "gas_station";
+  return g;
+}
+
+export function makeCoffeeShop(b: { id: string; x: number; z: number; w?: number; d?: number; face?: number }): THREE.Group {
+  const g = new THREE.Group();
+  g.userData.buildingId = b.id;
+  g.userData.type = "coffee_shop";
+  g.position.set(b.x, 0, b.z);
+  g.rotation.y = b.face ?? 0;
+
+  const darkWood = mat(0x3e2723, 0.7);
+  const charcoal = mat(0x212121, 0.8);
+  const warmWhite = mat(0xfff8e7, 0.6);
+  const glass = new THREE.MeshStandardMaterial({ color: 0x29b6f6, roughness: 0.1, metalness: 0.7, transparent: true, opacity: 0.65 });
+  const amberLight = mat(0xffb74d, 0.2);
+  amberLight.emissive = new THREE.Color(0xff9800);
+  amberLight.emissiveIntensity = 0.6;
+  const greenPlant = mat(0x2e7d32, 0.8);
+
+  const w = 9.5;
+  const h = 3.8;
+  const d = 8.5;
+
+  // Main Building
+  g.add(box(w, h, d, charcoal, 0, h / 2, 0, true, true));
+  // Warm Wood Wall Paneling on facade
+  g.add(box(w + 0.1, 2.2, 0.1, darkWood, 0, 1.1, d / 2 + 0.05));
+
+  // Full Height Front Glass Windows
+  g.add(box(w - 1.5, h - 1.0, 0.1, glass, 0, (h - 1.0) / 2 + 0.5, d / 2 + 0.08));
+
+  // Roof Pergola Canopy & Deck
+  g.add(box(w + 0.6, 0.25, d + 0.6, warmWhite, 0, h + 0.12, 0));
+  g.add(box(w + 0.8, 0.35, 0.2, darkWood, 0, h + 0.12, d / 2 + 0.3));
+
+  // Pergola Beams over Outdoor Terrace
+  for (let x = -w / 2 + 1; x <= w / 2 - 1; x += 1.6) {
+    g.add(box(0.12, 0.2, 3.5, darkWood, x, h + 0.2, d / 2 + 1.2));
+  }
+
+  // Illuminated 3D Signboard: ☕ COFFEE ROASTERS
+  const signPlate = mat(0x1a0f0a, 0.4);
+  g.add(box(5.5, 0.8, 0.12, signPlate, 0, h + 0.6, d / 2 + 0.3));
+  g.add(box(4.8, 0.4, 0.04, amberLight, 0, h + 0.6, d / 2 + 0.24));
+
+  // Outdoor Cafe Tables & Parasol Umbrellas
+  for (const tx of [-2.8, 0, 2.8]) {
+    const tz = d / 2 + 2.0;
+    // Table
+    g.add(cyl(0.55, 0.55, 0.06, darkWood, tx, 0.8, tz, 12));
+    g.add(cyl(0.05, 0.05, 0.8, charcoal, tx, 0.4, tz, 8));
+    // Parasol Umbrella
+    g.add(cyl(0.04, 0.04, 2.2, charcoal, tx, 1.1, tz, 8));
+    g.add(cyl(0.01, 1.1, 0.4, mat(0x4e342e, 0.6), tx, 2.2, tz, 12)); // dark umbrella
+    // Espresso cups on table
+    g.add(cyl(0.07, 0.05, 0.08, warmWhite, tx + 0.15, 0.87, tz, 8));
+    g.add(cyl(0.07, 0.05, 0.08, warmWhite, tx - 0.15, 0.87, tz + 0.1, 8));
+  }
+
+  // Potted Green Plants
+  for (const px of [-w / 2 - 0.4, w / 2 + 0.4]) {
+    g.add(cyl(0.35, 0.25, 0.6, mat(0x8d6e63, 0.9), px, 0.3, d / 2 + 0.5, 10));
+    g.add(cyl(0.45, 0.1, 0.7, greenPlant, px, 0.8, d / 2 + 0.5, 8));
+  }
+
+  return g;
+}
+
+export function makeIceCreamShop(b: { id: string; x: number; z: number; w?: number; d?: number; face?: number }): THREE.Group {
+  const g = new THREE.Group();
+  g.userData.buildingId = b.id;
+  g.userData.type = "ice_cream_shop";
+  g.position.set(b.x, 0, b.z);
+  g.rotation.y = b.face ?? 0;
+
+  const pink = mat(0xf8bbd0, 0.5);
+  const mint = mat(0xb2dfdb, 0.5);
+  const white = mat(0xffffff, 0.4);
+  const waffleCone = mat(0xd7ccc8, 0.8);
+  const scoopPink = mat(0xff4081, 0.4);
+  const scoopMint = mat(0x00e676, 0.4);
+  const scoopYellow = mat(0xffeb3b, 0.4);
+  const glass = new THREE.MeshStandardMaterial({ color: 0xe0f7fa, roughness: 0.1, metalness: 0.6, transparent: true, opacity: 0.7 });
+
+  const w = 8.5;
+  const h = 3.6;
+  const d = 7.5;
+
+  // Main Pastel Building Body
+  g.add(box(w, h, d, pink, 0, h / 2, 0, true, true));
+  // White Corner Pillars & Trim
+  g.add(box(0.4, h + 0.1, 0.4, white, -w / 2, h / 2, d / 2));
+  g.add(box(0.4, h + 0.1, 0.4, white, w / 2, h / 2, d / 2));
+
+  // Striped Pastel Canopy Awning (Pink & White stripes)
+  const stripeW = 0.6;
+  for (let x = -w / 2 + stripeW / 2; x <= w / 2 - stripeW / 2; x += stripeW) {
+    const isPink = Math.round((x + w / 2) / stripeW) % 2 === 0;
+    const awningSeg = box(stripeW, 0.12, 1.8, isPink ? pink : white, x, h - 0.2, d / 2 + 0.9);
+    awningSeg.rotation.x = 0.2; // angled awning
+    g.add(awningSeg);
+  }
+
+  // Display Glass Front Window
+  g.add(box(w - 1.6, h - 1.2, 0.1, glass, 0, (h - 1.2) / 2 + 0.4, d / 2 + 0.05));
+  // Colorful Gelato Display Case inside window
+  g.add(box(w - 2.2, 0.9, 0.8, mint, 0, 0.45, d / 2 - 0.4));
+  for (const [gx, col] of [[-2, scoopPink], [-0.7, scoopMint], [0.7, scoopYellow], [2, scoopPink]] as const) {
+    g.add(cyl(0.22, 0.22, 0.25, col, gx, 0.95, d / 2 - 0.4, 10));
+  }
+
+  // 🍦 GIANT 3D ICE CREAM CONE SCULPTURE ON ROOF
+  const coneGroup = new THREE.Group();
+  coneGroup.position.set(0, h + 0.2, 0);
+  // Waffle Cone (inverted cone)
+  const coneMesh = new THREE.Mesh(new THREE.ConeGeometry(0.8, 2.0, 14), waffleCone);
+  coneMesh.rotation.x = Math.PI; // pointy end down
+  coneMesh.position.y = 1.0;
+  coneGroup.add(coneMesh);
+  // 3 Scoops of Ice Cream
+  const s1 = new THREE.Mesh(new THREE.SphereGeometry(0.75, 16, 12), scoopPink);
+  s1.position.set(0, 2.1, 0);
+  coneGroup.add(s1);
+  const s2 = new THREE.Mesh(new THREE.SphereGeometry(0.65, 16, 12), scoopMint);
+  s2.position.set(-0.35, 2.6, 0.2);
+  coneGroup.add(s2);
+  const s3 = new THREE.Mesh(new THREE.SphereGeometry(0.6, 16, 12), scoopYellow);
+  s3.position.set(0.3, 2.8, -0.1);
+  coneGroup.add(s3);
+  g.add(coneGroup);
+
+  // Outdoor Pastel Seating
+  for (const tx of [-2.4, 2.4]) {
+    const tz = d / 2 + 1.8;
+    g.add(cyl(0.5, 0.5, 0.05, white, tx, 0.75, tz, 10));
+    g.add(cyl(0.04, 0.04, 0.75, mint, tx, 0.38, tz, 6));
+    // Parasol
+    g.add(cyl(0.03, 0.03, 2.0, white, tx, 1.0, tz, 6));
+    g.add(cyl(0.01, 1.0, 0.35, pink, tx, 2.0, tz, 10));
+  }
+
+  return g;
+}
+
+export function makePizzaShop(b: { id: string; x: number; z: number; w?: number; d?: number; face?: number }): THREE.Group {
+  const g = new THREE.Group();
+  g.userData.buildingId = b.id;
+  g.userData.type = "pizza_shop";
+  g.position.set(b.x, 0, b.z);
+  g.rotation.y = b.face ?? 0;
+
+  const brick = mat(0xb71c1c, 0.85); // Terracotta brick
+  const darkWood = mat(0x4e342e, 0.7);
+  const white = mat(0xffffff, 0.5);
+  const red = mat(0xd32f2f, 0.5);
+  const cheeseYellow = mat(0xfbc02d, 0.3);
+  cheeseYellow.emissive = new THREE.Color(0xfbc02d);
+  cheeseYellow.emissiveIntensity = 0.5;
+  const glass = new THREE.MeshStandardMaterial({ color: 0x37474f, roughness: 0.1, metalness: 0.7, transparent: true, opacity: 0.65 });
+
+  const w = 10;
+  const h = 3.8;
+  const d = 8.5;
+
+  // Main Brick Pizzeria Building
+  g.add(box(w, h, d, brick, 0, h / 2, 0, true, true));
+  // Dark Wood Framing
+  g.add(box(w + 0.2, 0.3, d + 0.2, darkWood, 0, h, 0));
+  g.add(box(w + 0.4, 0.2, d + 0.4, white, 0, h + 0.2, 0));
+
+  // Red & White Striped Italian Awning
+  const stripeW = 0.7;
+  for (let x = -w / 2 + stripeW / 2; x <= w / 2 - stripeW / 2; x += stripeW) {
+    const isRed = Math.round((x + w / 2) / stripeW) % 2 === 0;
+    const awning = box(stripeW, 0.12, 1.8, isRed ? red : white, x, h - 0.4, d / 2 + 0.9);
+    awning.rotation.x = 0.2;
+    g.add(awning);
+  }
+
+  // Large Arched Front Windows
+  g.add(box(w - 2.0, h - 1.2, 0.1, glass, 0, (h - 1.2) / 2 + 0.4, d / 2 + 0.05));
+  for (const fx of [-3.0, 0, 3.0]) {
+    g.add(box(0.12, h - 1.2, 0.14, darkWood, fx, (h - 1.2) / 2 + 0.4, d / 2 + 0.06));
+  }
+
+  // 🍕 GIANT NEON PIZZA SLICE SIGN ON ROOF
+  const pizzaSign = new THREE.Group();
+  pizzaSign.position.set(0, h + 0.3, 0);
+  // Pizza Crust Base (Triangle shape built with rotated box)
+  const crust = box(3.2, 0.3, 3.2, darkWood, 0, 0.8, 0);
+  crust.rotation.y = Math.PI / 4;
+  pizzaSign.add(crust);
+  // Cheese Layer
+  const cheese = box(2.8, 0.15, 2.8, cheeseYellow, 0, 0.98, 0);
+  cheese.rotation.y = Math.PI / 4;
+  pizzaSign.add(cheese);
+  // Pepperoni Slices (Red Cylinders)
+  for (const [px, pz] of [[-0.5, -0.4], [0.4, 0.3], [0, -0.8], [-0.3, 0.5]] as const) {
+    pizzaSign.add(cyl(0.3, 0.3, 0.08, red, px, 1.1, pz, 10));
+  }
+  g.add(pizzaSign);
+
+  // Wood-Fired Oven Brick Chimney on Roof
+  g.add(box(1.2, 2.2, 1.2, brick, w / 2 - 1.5, h + 1.1, -d / 2 + 1.5));
+  g.add(box(1.4, 0.2, 1.4, darkWood, w / 2 - 1.5, h + 2.2, -d / 2 + 1.5));
+
+  // Outdoor Checkered Dining Tables
+  const checkMat = mat(0xd32f2f, 0.8);
+  for (const tx of [-3.0, 3.0]) {
+    const tz = d / 2 + 2.0;
+    // Table
+    g.add(box(1.2, 0.08, 1.2, checkMat, tx, 0.8, tz));
+    g.add(cyl(0.06, 0.06, 0.8, darkWood, tx, 0.4, tz, 8));
+    // Chairs
+    g.add(box(0.4, 0.45, 0.4, darkWood, tx - 0.8, 0.22, tz));
+    g.add(box(0.4, 0.45, 0.4, darkWood, tx + 0.8, 0.22, tz));
+  }
+
+  return g;
+}
+
+export function makeFarmBreakfast(b: { id: string; x: number; z: number; w?: number; d?: number; face?: number }): THREE.Group {
+  const g = new THREE.Group();
+  g.userData.buildingId = b.id;
+  g.userData.type = "farm_breakfast";
+  g.position.set(b.x, 0, b.z);
+  g.rotation.y = b.face ?? 0;
+
+  const logWood = mat(0x5d4037, 0.9);
+  const roofTile = mat(0x3e2723, 0.8);
+  const stoneMat = mat(0x78909c, 0.9);
+  const warmYellow = mat(0xffb74d, 0.4);
+  const fenceWood = mat(0x8d6e63, 0.85);
+
+  const w = 12;
+  const h = 4.2;
+  const d = 10;
+
+  // Main Log Ranch Building Base
+  g.add(box(w, h, d, logWood, 0, h / 2, 0, true, true));
+  // Stone Masonry Base
+  g.add(box(w + 0.2, 0.8, d + 0.2, stoneMat, 0, 0.4, 0));
+
+  // Rustic Wooden Porch Deck & Posts
+  const porchD = 3.0;
+  g.add(box(w + 0.4, 0.2, porchD, logWood, 0, 0.8, d / 2 + porchD / 2));
+  for (const px of [-w / 2 + 0.4, -w / 2 + 4, w / 2 - 4, w / 2 - 0.4]) {
+    g.add(cyl(0.12, 0.12, 3.2, logWood, px, 0.8 + 1.6, d / 2 + porchD - 0.2, 8));
+  }
+
+  // Sloped Porch Roof
+  const porchRoof = box(w + 0.8, 0.2, porchD + 0.4, roofTile, 0, 4.0, d / 2 + porchD / 2);
+  porchRoof.rotation.x = 0.15;
+  g.add(porchRoof);
+
+  // 🌾 GRAND ENTRANCE WOODEN ARCH: 🌾 KÖY KAHVALTISI 🌾
+  const archW = 6.0;
+  const archH = 3.6;
+  const archZ = d / 2 + porchD + 1.2;
+  g.add(cyl(0.2, 0.2, archH, logWood, -archW / 2, archH / 2, archZ, 8));
+  g.add(cyl(0.2, 0.2, archH, logWood, archW / 2, archH / 2, archZ, 8));
+  g.add(box(archW + 0.6, 0.35, 0.35, logWood, 0, archH + 0.1, archZ));
+
+  // Signboard
+  const signPlate = mat(0x3e2723, 0.8);
+  g.add(box(4.8, 0.7, 0.1, signPlate, 0, archH + 0.5, archZ));
+  g.add(box(4.2, 0.35, 0.04, warmYellow, 0, archH + 0.5, archZ - 0.06));
+
+  // 🌀 DECORATIVE RUSTIC WINDMILL ATTACHED ON SIDE
+  const wmGroup = new THREE.Group();
+  wmGroup.position.set(-w / 2 - 1.5, 0, 0);
+  // Tower
+  wmGroup.add(cyl(1.2, 1.8, 7.0, stoneMat, 0, 3.5, 0, 10));
+  // Roof Cap
+  wmGroup.add(cyl(0.01, 1.4, 1.5, roofTile, 0, 7.75, 0, 10));
+  // Rotor Hub
+  wmGroup.add(cyl(0.2, 0.2, 0.6, logWood, 0, 7.0, 1.4, 8));
+  // 4 Windmill Blades
+  for (let i = 0; i < 4; i++) {
+    const blade = box(0.35, 3.2, 0.05, fenceWood, 0, 7.0, 1.6);
+    blade.rotation.z = (i * Math.PI) / 2;
+    wmGroup.add(blade);
+  }
+  g.add(wmGroup);
+
+  // Porch Wooden Rocking Chairs & Barrels
+  for (const cx of [-2.5, 2.5]) {
+    g.add(box(0.6, 0.6, 0.6, fenceWood, cx, 1.1, d / 2 + 1.2));
+  }
+  g.add(cyl(0.4, 0.4, 0.9, logWood, w / 2 - 1.2, 1.25, d / 2 + 1.2, 10)); // Milk barrel
+
+  return g;
+}
+
+export function addCustomLamp(anim: CityAnim, x: number, z: number): BuildingInfo | null {
+  if (!anim.blocksGroup) return null;
+  const id = "lamp_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+  const bInfo: BuildingInfo = {
+    id,
+    x: Math.round(x * 2) / 2,
+    z: Math.round(z * 2) / 2,
+    w: 1.5,
+    d: 1.5,
+    face: 0,
+    seed: 0,
+    type: "lamp",
+  };
+  const grp = makeCustomLamp(bInfo);
+  bInfo.group = grp;
+  anim.blocksGroup.add(grp);
+  anim.buildings.set(id, bInfo);
+  saveCityBuildings(anim);
+  return bInfo;
+}
+
+export function addCustomGasStation(anim: CityAnim, x: number, z: number): BuildingInfo | null {
+  if (!anim.blocksGroup) return null;
+  const id = "gas_station_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+  const bInfo: BuildingInfo = {
+    id,
+    x: Math.round(x * 2) / 2,
+    z: Math.round(z * 2) / 2,
+    w: 18,
+    d: 24,
+    face: 0,
+    seed: 0,
+    type: "gas_station",
+  };
+  const grp = makeGasStation(bInfo);
+  grp.userData.buildingId = id;
+  bInfo.group = grp;
+  anim.blocksGroup.add(grp);
+  anim.buildings.set(id, bInfo);
+  updateBuildingCollider(anim, bInfo);
+  saveCityBuildings(anim);
+  return bInfo;
+}
+
+export function addCustomTree(anim: CityAnim, x: number, z: number, treeType = 0): BuildingInfo | null {
+  if (!anim.blocksGroup) return null;
+  const id = "tree_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+  const bInfo: BuildingInfo = {
+    id,
+    x: Math.round(x * 2) / 2,
+    z: Math.round(z * 2) / 2,
+    w: 2.5,
+    d: 2.5,
+    face: 0,
+    seed: treeType,
+    type: "tree",
+  };
+  const grp = makeCustomTree(bInfo);
+  bInfo.group = grp;
+  anim.blocksGroup.add(grp);
+  anim.buildings.set(id, bInfo);
   saveCityBuildings(anim);
   return bInfo;
 }
@@ -860,6 +1858,9 @@ export function resetCityBuildings(anim: CityAnim) {
 
 function buildBlocks(g: THREE.Group, rand: () => number, anim: CityAnim) {
   anim.blocksGroup = g;
+
+  // Ada 11 / Parsel 2 (A11·P2) — Farm rectangle
+  const A11P2 = { x0: -137, x1: -17.6, z0: 17.2, z1: 85 };
   
   // Check for saved custom city layout
   const saved = loadSavedBuildings();
@@ -881,6 +1882,20 @@ function buildBlocks(g: THREE.Group, rand: () => number, anim: CityAnim) {
       let grp: THREE.Group;
       if (bInfo.type === "parking") {
         grp = makeCustomParkingLot(bInfo);
+      } else if (bInfo.type === "lamp") {
+        grp = makeCustomLamp(bInfo);
+      } else if (bInfo.type === "tree") {
+        grp = makeCustomTree(bInfo);
+      } else if (bInfo.type === "gas_station") {
+        grp = makeGasStation(bInfo);
+      } else if (bInfo.type === "coffee_shop") {
+        grp = makeCoffeeShop(bInfo);
+      } else if (bInfo.type === "pizza_shop") {
+        grp = makePizzaShop(bInfo);
+      } else if (bInfo.type === "farm_breakfast") {
+        grp = makeFarmBreakfast(bInfo);
+      } else if (bInfo.type === "ice_cream_shop") {
+        grp = makeIceCreamShop(bInfo);
       } else {
         grp = makeBuilding(bInfo, b.seed, rng(b.seed), b.flag);
       }
@@ -891,6 +1906,8 @@ function buildBlocks(g: THREE.Group, rand: () => number, anim: CityAnim) {
       updateBuildingCollider(anim, bInfo);
     }
     registerParkingSpots(anim);
+    addPlotFence(g, A11P2);
+    buildFarm(g, A11P2, anim);
     return;
   }
 
@@ -968,7 +1985,6 @@ function buildBlocks(g: THREE.Group, rand: () => number, anim: CityAnim) {
   };
 
   // Ada 11 / Parsel 2 (A11·P2) — clear all buildings from this parcel
-  const A11P2 = { x0: -137, x1: -17.6, z0: 17.2, z1: 85 };
   const inA11P2 = (lot: Lot) =>
     lot.x >= A11P2.x0 && lot.x <= A11P2.x1 && lot.z >= A11P2.z0 && lot.z <= A11P2.z1;
 
@@ -977,12 +1993,16 @@ function buildBlocks(g: THREE.Group, rand: () => number, anim: CityAnim) {
   const inAda10 = (lot: Lot) =>
     lot.x >= ADA10.x0 && lot.x <= ADA10.x1 && lot.z >= ADA10.z0 && lot.z <= ADA10.z1;
 
+  // Gas station region to clear (Ada 4 / Parsel 4 and service roads)
+  const inGasStationRegion = (lot: Lot) =>
+    lot.x >= -48 && lot.x <= -10 && lot.z >= -25 && lot.z <= 18;
+
   // find the building nearest the requested flag location (world 22,16)
   const FLAG_AT = { x: 22, z: 16 };
   let flagIdx = -1;
   let flagDist = Infinity;
   for (let i = 0; i < lots.length; i++) {
-    if (hitsRoad(lots[i]) || inA11P2(lots[i]) || inAda10(lots[i])) continue;
+    if (hitsRoad(lots[i]) || inA11P2(lots[i]) || inAda10(lots[i]) || inGasStationRegion(lots[i])) continue;
     const d = Math.hypot(lots[i].x - FLAG_AT.x, lots[i].z - FLAG_AT.z);
     if (d < flagDist) {
       flagDist = d;
@@ -991,7 +2011,7 @@ function buildBlocks(g: THREE.Group, rand: () => number, anim: CityAnim) {
   }
 
   for (let i = 0; i < lots.length; i++) {
-    if (hitsRoad(lots[i]) || inA11P2(lots[i]) || inAda10(lots[i])) continue;
+    if (hitsRoad(lots[i]) || inA11P2(lots[i]) || inAda10(lots[i]) || inGasStationRegion(lots[i])) continue;
     const id = "b_" + i;
     const isFlag = i === flagIdx;
     const bInfo: BuildingInfo = {
@@ -1012,155 +2032,369 @@ function buildBlocks(g: THREE.Group, rand: () => number, anim: CityAnim) {
     updateBuildingCollider(anim, bInfo);
   }
 
+  // ── Default Gas Station at Ada 4 / Parsel 4 (x≈-35, z≈-5) ──
+  {
+    const gsId = "gas_station_default";
+    const gsInfo: BuildingInfo = {
+      id: gsId, x: -35, z: -5, w: 18, d: 24, face: 0, seed: 0, type: "gas_station",
+    };
+    const gsGrp = makeGasStation(gsInfo);
+    gsGrp.userData.buildingId = gsId;
+    gsInfo.group = gsGrp;
+    g.add(gsGrp);
+    anim.buildings.set(gsId, gsInfo);
+    updateBuildingCollider(anim, gsInfo);
+  }
+
   addPlotFence(g, A11P2);
-  buildFarm(g, A11P2);
+  buildFarm(g, A11P2, anim);
 }
+// ── Farm with rich earthy soil, crop rows, pumpkin patches, and animals ──
 
-// ── Farm with colored ground, crop rows, and animals ──
-
-function buildFarm(g: THREE.Group, r: { x0: number; x1: number; z0: number; z1: number }) {
+function buildFarm(g: THREE.Group, r: { x0: number; x1: number; z0: number; z1: number }, anim?: CityAnim) {
   const cx = (r.x0 + r.x1) / 2;
   const cz = (r.z0 + r.z1) / 2;
   const fw = r.x1 - r.x0;
   const fd = r.z1 - r.z0;
 
-  // 1) Farm ground — earthy brown field
-  const farmGround = new THREE.MeshStandardMaterial({
-    color: 0x8B7355,
+  // 1) Farm ground — rich dark brown agricultural soil field (elevated with polygonOffset)
+  const soilMat = new THREE.MeshStandardMaterial({
+    color: 0x543924,
     roughness: 0.95,
-    metalness: 0,
+    metalness: 0.05,
   });
-  farmGround.polygonOffset = true;
-  farmGround.polygonOffsetFactor = 1;
-  farmGround.polygonOffsetUnits = 1;
-  g.add(planeY(fw - 1, fd - 1, farmGround, cx, 0.02, cz));
+  soilMat.polygonOffset = true;
+  soilMat.polygonOffsetFactor = -2;
+  soilMat.polygonOffsetUnits = -2;
+  const groundMesh = planeY(fw - 0.8, fd - 0.8, soilMat, cx, 0.04, cz);
+  g.add(groundMesh);
 
-  // 2) Crop rows (lighter stripes)
-  const cropMat = new THREE.MeshStandardMaterial({
-    color: 0x9AAF5E,
-    roughness: 0.9,
-    metalness: 0,
-  });
-  const rowW = 1.8;
-  const rowGap = 4;
-  // Left half: crop field rows
-  for (let x = r.x0 + 6; x < cx - 10; x += rowGap) {
-    const rowLen = fd * 0.6;
-    const rowMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(rowW, 0.15, rowLen),
-      cropMat,
-    );
-    rowMesh.position.set(x, 0.08, cz + 5);
-    rowMesh.receiveShadow = true;
-    g.add(rowMesh);
+  // 2) Plowed furrow ridges & Golden Wheat crop field (West side of farm)
+  const wheatMat = mat(0xd4a840, 0.85);
+  const furrowMat = mat(0x432d1c, 0.95);
+  const rowW = 2.0;
+  const rowGap = 3.6;
+  for (let x = r.x0 + 8; x < cx - 12; x += rowGap) {
+    const rowLen = fd * 0.72;
+    // Plowed soil furrow base
+    g.add(box(rowW + 0.4, 0.12, rowLen, furrowMat, x, 0.08, cz));
+    // Golden wheat crop mound
+    g.add(box(rowW, 0.28, rowLen - 0.5, wheatMat, x, 0.22, cz));
   }
 
-  // 3) Hay bales (scattered)
-  const hayMat = mat(0xD4A840, 0.85);
+  // 3) Pumpkin Patch (North-central area) with 3D orange pumpkins
+  const patchMat = mat(0x3e2715, 0.95);
+  const patchW = 24;
+  const patchD = 18;
+  const patchX = cx - 10;
+  const patchZ = cz + 16;
+  g.add(box(patchW, 0.1, patchD, patchMat, patchX, 0.08, patchZ));
+  
+  const pumpkinMat = mat(0xe67e22, 0.75);
+  const stemMat = mat(0x27ae60, 0.8);
+  for (let px = patchX - 9; px <= patchX + 9; px += 4.5) {
+    for (let pz = patchZ - 6; pz <= patchZ + 6; pz += 4.5) {
+      const pGrp = new THREE.Group();
+      pGrp.position.set(px + (Math.sin(px * 3) * 0.8), 0.12, pz + (Math.cos(pz * 2) * 0.8));
+      const pMesh = new THREE.Mesh(new THREE.SphereGeometry(0.45, 10, 8), pumpkinMat);
+      pMesh.scale.set(1.2, 0.9, 1.2);
+      pMesh.castShadow = true;
+      pGrp.add(pMesh);
+      // Stem
+      pGrp.add(cyl(0.04, 0.05, 0.25, stemMat, 0, 0.5, 0, 6));
+      g.add(pGrp);
+    }
+  }
+
+  // 4) Hay bales (scattered around)
+  const hayMat = mat(0xe0b345, 0.85);
   const hayPositions = [
     { x: r.x0 + 12, z: r.z0 + 10 },
     { x: r.x0 + 16, z: r.z0 + 10 },
     { x: r.x0 + 14, z: r.z0 + 14 },
     { x: r.x1 - 15, z: r.z1 - 12 },
     { x: r.x1 - 20, z: r.z1 - 10 },
+    { x: cx + 18, z: cz + 24 },
+    { x: cx + 22, z: cz + 24 },
   ];
   for (const hp of hayPositions) {
-    g.add(cyl(1.2, 1.2, 1.0, hayMat, hp.x, 0.5, hp.z, 16));
+    const hay = cyl(1.2, 1.2, 1.1, hayMat, hp.x, 0.55, hp.z, 14);
+    hay.rotation.z = Math.PI / 2;
+    g.add(hay);
   }
 
-  // 4) Animals — Cows
+  // 5) Galloping & Running Horses in the Farm Pasture ("Çiftlik İçinde Koşan Atlar")
+  const horseHerd = [
+    { coat: 0x7a3e1d, mane: 0x1f1008, star: true, speed: 7.2 },   // Chestnut stallion with white star
+    { coat: 0x1c1c1c, mane: 0x0a0a0a, star: false, speed: 7.8 },  // Midnight black mustang
+    { coat: 0xd8b589, mane: 0xfffaed, star: true, speed: 6.8 },   // Golden palomino
+    { coat: 0xdedede, mane: 0xb5b5b5, star: false, speed: 7.0 },  // Dapple grey Arabian
+  ];
+
+  // Wide scenic gallop loops within the farm fence boundaries
+  const horseLoop1 = [
+    new THREE.Vector3(r.x0 + 16, 0, r.z0 + 12),
+    new THREE.Vector3(cx - 15, 0, r.z0 + 14),
+    new THREE.Vector3(cx + 8, 0, cz - 12),
+    new THREE.Vector3(r.x1 - 18, 0, cz + 10),
+    new THREE.Vector3(cx + 16, 0, r.z1 - 12),
+    new THREE.Vector3(cx - 18, 0, r.z1 - 14),
+    new THREE.Vector3(r.x0 + 18, 0, cz + 12),
+  ];
+
+  const horseLoop2 = [
+    new THREE.Vector3(cx + 12, 0, cz - 16),
+    new THREE.Vector3(r.x1 - 20, 0, cz - 8),
+    new THREE.Vector3(r.x1 - 16, 0, r.z1 - 14),
+    new THREE.Vector3(cx - 10, 0, r.z1 - 12),
+    new THREE.Vector3(r.x0 + 20, 0, cz - 6),
+    new THREE.Vector3(cx - 22, 0, r.z0 + 16),
+  ];
+
+  horseHerd.forEach((hData, idx) => {
+    const loop = idx % 2 === 0 ? horseLoop1 : horseLoop2;
+    const startPointIdx = idx * 2 % loop.length;
+    const startPos = loop[startPointIdx].clone();
+    const horseMesh = makeHorseModel(hData.coat, hData.mane, hData.star);
+    horseMesh.position.copy(startPos);
+    g.add(horseMesh);
+
+    if (anim) {
+      anim.horses.push({
+        root: horseMesh,
+        path: loop,
+        idx: (startPointIdx + 1) % loop.length,
+        speed: hData.speed,
+        gait: idx * 1.5,
+      });
+    }
+  });
+
+  // 6) Realistic Grazing Cows
   const cowPositions = [
-    { x: cx + 15, z: cz - 8, ry: 0.3 },
-    { x: cx + 20, z: cz - 3, ry: -0.5 },
-    { x: cx + 10, z: cz + 5, ry: 1.2 },
-    { x: cx + 25, z: cz + 10, ry: -0.8 },
-    { x: cx + 18, z: cz + 15, ry: 0.6 },
+    { x: cx + 12, z: cz - 6, ry: 0.3 },
+    { x: cx + 18, z: cz - 2, ry: -0.5 },
+    { x: cx + 8, z: cz + 6, ry: 1.2 },
+    { x: cx + 22, z: cz + 10, ry: -0.8 },
+    { x: cx + 15, z: cz + 16, ry: 0.6 },
   ];
   for (const cp of cowPositions) {
     g.add(makeCowModel(cp.x, cp.z, cp.ry));
   }
 
-  // 5) Animals — Sheep
+  // 7) Realistic Grazing Sheep
   const sheepPositions = [
-    { x: cx - 5, z: cz + 15, ry: 0.4 },
-    { x: cx - 8, z: cz + 18, ry: -0.7 },
-    { x: cx - 3, z: cz + 20, ry: 1.0 },
-    { x: cx + 2, z: cz + 22, ry: -0.3 },
-    { x: cx - 10, z: cz + 25, ry: 0.8 },
-    { x: cx - 6, z: cz + 28, ry: -1.1 },
+    { x: cx - 4, z: cz - 12, ry: 0.4 },
+    { x: cx - 8, z: cz - 10, ry: -0.7 },
+    { x: cx - 2, z: cz - 8, ry: 1.0 },
+    { x: cx + 4, z: cz - 14, ry: -0.3 },
+    { x: cx - 6, z: cz - 16, ry: 0.8 },
   ];
   for (const sp of sheepPositions) {
     g.add(makeSheepModel(sp.x, sp.z, sp.ry));
   }
 
-  // 6) Animals — Chickens
+  // 8) Realistic Free-range Chickens
   const chickenPositions = [
-    { x: r.x0 + 25, z: cz, ry: 0.5 },
-    { x: r.x0 + 28, z: cz + 2, ry: -0.4 },
-    { x: r.x0 + 23, z: cz + 3, ry: 1.1 },
-    { x: r.x0 + 30, z: cz - 1, ry: -0.9 },
-    { x: r.x0 + 26, z: cz + 5, ry: 0.2 },
-    { x: r.x0 + 32, z: cz + 4, ry: -0.6 },
-    { x: r.x0 + 27, z: cz - 3, ry: 0.7 },
+    { x: r.x0 + 25, z: cz - 8, ry: 0.5 },
+    { x: r.x0 + 28, z: cz - 6, ry: -0.4 },
+    { x: r.x0 + 23, z: cz - 5, ry: 1.1 },
+    { x: r.x0 + 30, z: cz - 9, ry: -0.9 },
+    { x: r.x0 + 26, z: cz - 3, ry: 0.2 },
+    { x: r.x0 + 32, z: cz - 4, ry: -0.6 },
   ];
   for (const ch of chickenPositions) {
     g.add(makeChickenModel(ch.x, ch.z, ch.ry));
   }
 
-  // 7) Water trough
+  // 9) Wooden Water Trough
   const troughMat = mat(0x5D4037, 0.8);
-  const waterMat = mat(0x4FC3F7, 0.3, 0.1);
+  const waterMat = mat(0x4FC3F7, 0.3, 0.2);
   const trough = new THREE.Group();
-  trough.add(box(3, 0.6, 1, troughMat, 0, 0.3, 0));
-  trough.add(box(2.6, 0.1, 0.6, waterMat, 0, 0.55, 0));
-  trough.position.set(cx + 15, 0, cz - 15);
+  trough.add(box(3.2, 0.65, 1.2, troughMat, 0, 0.32, 0));
+  trough.add(box(2.8, 0.1, 0.8, waterMat, 0, 0.58, 0));
+  trough.position.set(cx + 14, 0, cz - 14);
   g.add(trough);
 
-  // 8) A small barn/shed
-  const barnWall = mat(0x8B0000, 0.85);
-  const barnRoof = mat(0x4A3728, 0.9);
-  const barnDoor = mat(0x5D4037, 0.8);
+  // 10) Rustic Red Barn (located near north-east area)
+  const barnWall = mat(0x992222, 0.85);
+  const barnRoof = mat(0x3e2723, 0.9);
+  const barnDoor = mat(0x4e342e, 0.8);
+  const barnTrim = mat(0xf5f5f5, 0.8);
   const barn = new THREE.Group();
-  barn.add(box(8, 5, 6, barnWall, 0, 2.5, 0));
-  // Roof (triangular prism approximation using a rotated box)
-  const roofMesh = box(9, 0.3, 7.2, barnRoof, 0, 5.2, 0);
-  barn.add(roofMesh);
-  const roofL = box(5.2, 0.3, 7.2, barnRoof, -1.8, 5.8, 0);
-  roofL.rotation.z = 0.45;
+  barn.add(box(10, 5.5, 8, barnWall, 0, 2.75, 0));
+  // White corner trim
+  for (const bx of [-5, 5]) {
+    for (const bz of [-4, 4]) {
+      barn.add(box(0.35, 5.6, 0.35, barnTrim, bx, 2.8, bz));
+    }
+  }
+  // Roof pitch
+  const roofL = box(6.2, 0.35, 9.2, barnRoof, -2.2, 6.4, 0);
+  roofL.rotation.z = 0.5;
   barn.add(roofL);
-  const roofR = box(5.2, 0.3, 7.2, barnRoof, 1.8, 5.8, 0);
-  roofR.rotation.z = -0.45;
+  const roofR = box(6.2, 0.35, 9.2, barnRoof, 2.2, 6.4, 0);
+  roofR.rotation.z = -0.5;
   barn.add(roofR);
-  // Door
-  barn.add(box(2, 3.5, 0.2, barnDoor, 0, 1.75, -3.1));
-  barn.position.set(r.x1 - 12, 0, r.z0 + 12);
+  // Large double sliding barn doors
+  barn.add(box(3.2, 4.0, 0.2, barnDoor, 0, 2.0, -4.1));
+  barn.add(box(3.2, 0.14, 0.24, barnTrim, 0, 4.05, -4.1)); // door rail
+  // Z-cross on door
+  const dDiag1 = box(4.5, 0.15, 0.1, barnTrim, 0, 2.0, -4.15);
+  dDiag1.rotation.z = 0.7;
+  barn.add(dDiag1);
+  barn.position.set(cx + 30, 0, cz + 18);
   g.add(barn);
+}
+
+// ── Realistic 3D Animal Builders ──
+
+function makeHorseModel(coatColor = 0x7a3e1d, maneColor = 0x1f1008, hasStar = true): THREE.Group {
+  const horse = new THREE.Group();
+  const coatMat = mat(coatColor, 0.75);
+  const maneMat = mat(maneColor, 0.85);
+  const muzzleMat = mat(0x28201a, 0.8);
+  const hoofMat = mat(0x181818, 0.9);
+  const whiteMat = mat(0xffffff, 0.7);
+
+  // 1. Muscular Torso & Barrel Chest
+  const bodyGeo = new THREE.SphereGeometry(0.68, 12, 10);
+  bodyGeo.scale(1.7, 1.0, 0.95);
+  const body = new THREE.Mesh(bodyGeo, coatMat);
+  body.position.set(0, 1.55, 0);
+  body.castShadow = true;
+  horse.add(body);
+
+  // Withers & Shoulder blend
+  horse.add(box(1.2, 0.8, 0.92, coatMat, 0.45, 1.62, 0));
+  horse.add(box(1.1, 0.75, 0.88, coatMat, -0.45, 1.58, 0));
+
+  // 2. Arched Neck
+  const neckGroup = new THREE.Group();
+  neckGroup.position.set(0.85, 1.7, 0);
+  const neck = box(0.55, 1.25, 0.42, coatMat, 0.25, 0.5, 0);
+  neck.rotation.z = -0.48;
+  neckGroup.add(neck);
+
+  // 3D Flowing Mane along neck crest
+  for (let m = 0; m < 5; m++) {
+    const maneLock = box(0.18, 0.35, 0.16, maneMat, 0.12 + m * 0.12, 0.85 - m * 0.15, 0);
+    maneLock.rotation.z = -0.3;
+    neckGroup.add(maneLock);
+  }
+
+  // 3. Equine Head
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0.6, 1.1, 0);
+  // Cranium & Cheek
+  headGroup.add(box(0.65, 0.45, 0.36, coatMat, 0.2, 0, 0));
+  // Tapered Muzzle & Nostrils
+  headGroup.add(box(0.42, 0.3, 0.28, muzzleMat, 0.6, -0.08, 0));
+  // White Star / Blaze on forehead
+  if (hasStar) {
+    headGroup.add(box(0.04, 0.18, 0.14, whiteMat, 0.22, 0.15, 0));
+  }
+  // Alert Pointed Ears
+  const earL = box(0.08, 0.24, 0.08, coatMat, 0.05, 0.32, 0.12);
+  earL.rotation.z = -0.2; earL.rotation.x = 0.15;
+  headGroup.add(earL);
+  const earR = box(0.08, 0.24, 0.08, coatMat, 0.05, 0.32, -0.12);
+  earR.rotation.z = -0.2; earR.rotation.x = -0.15;
+  headGroup.add(earR);
+  // Dark Eyes
+  const eyeMat = mat(0x0a0a0a, 0.2);
+  headGroup.add(cyl(0.04, 0.04, 0.02, eyeMat, 0.25, 0.08, 0.19, 6));
+  headGroup.add(cyl(0.04, 0.04, 0.02, eyeMat, 0.25, 0.08, -0.19, 6));
+
+  neckGroup.add(headGroup);
+  horse.add(neckGroup);
+
+  // 4. Sweeping Tail
+  const tailGroup = new THREE.Group();
+  tailGroup.position.set(-1.1, 1.7, 0);
+  const tail = cyl(0.09, 0.16, 1.4, maneMat, -0.2, -0.6, 0, 8);
+  tail.rotation.z = 0.35;
+  tailGroup.add(tail);
+  horse.add(tailGroup);
+
+  // 5. 4 Articulated Galloping Legs with Thighs, Cannons, and Dark Hooves
+  const makeLeg = (x: number, z: number) => {
+    const leg = new THREE.Group();
+    leg.position.set(x, 1.3, z);
+    // Upper Thigh / Shoulder
+    leg.add(box(0.24, 0.65, 0.22, coatMat, 0, -0.25, 0));
+    // Cannon Bone
+    leg.add(cyl(0.09, 0.08, 0.65, coatMat, 0, -0.75, 0, 8));
+    // Solid Hoof
+    leg.add(cyl(0.11, 0.12, 0.18, hoofMat, 0, -1.15, 0, 8));
+    horse.add(leg);
+    return leg;
+  };
+
+  const legFL = makeLeg(0.75, 0.32);
+  const legFR = makeLeg(0.75, -0.32);
+  const legBL = makeLeg(-0.75, 0.32);
+  const legBR = makeLeg(-0.75, -0.32);
+
+  horse.userData = { legFL, legFR, legBL, legBR, head: headGroup, tail: tailGroup };
+  return horse;
 }
 
 function makeCowModel(x: number, z: number, ry: number): THREE.Group {
   const cow = new THREE.Group();
-  const bodyMat = mat(0xF5F5F5, 0.85);
-  const spotMat = mat(0x2C2C2C, 0.85);
-  const legMat = mat(0xF5F5F5, 0.8);
-  const headMat = mat(0xF5F5F5, 0.85);
-  const noseMat = mat(0xFFB6C1, 0.7);
+  const bodyMat = mat(0xF8F8F8, 0.85);
+  const spotMat = mat(0x1F1F1F, 0.85);
+  const hornMat = mat(0xE5E0D0, 0.6);
+  const noseMat = mat(0xFFB5C0, 0.7);
+  const hoofMat = mat(0x222222, 0.85);
 
-  // Body
-  cow.add(box(2.2, 1.4, 1.2, bodyMat, 0, 1.4, 0));
-  // Spots
-  cow.add(box(0.7, 0.5, 0.6, spotMat, -0.4, 1.7, 0.35));
-  cow.add(box(0.5, 0.4, 0.5, spotMat, 0.5, 1.5, -0.3));
-  // Head
-  cow.add(box(0.7, 0.7, 0.7, headMat, 1.3, 1.8, 0));
-  // Nose
-  cow.add(box(0.4, 0.3, 0.4, noseMat, 1.7, 1.6, 0));
-  // Legs
-  cow.add(box(0.25, 0.7, 0.25, legMat, -0.7, 0.35, 0.35));
-  cow.add(box(0.25, 0.7, 0.25, legMat, -0.7, 0.35, -0.35));
-  cow.add(box(0.25, 0.7, 0.25, legMat, 0.7, 0.35, 0.35));
-  cow.add(box(0.25, 0.7, 0.25, legMat, 0.7, 0.35, -0.35));
-  // Tail
-  cow.add(cyl(0.04, 0.02, 1.2, spotMat, -1.3, 1.6, 0, 6));
+  // Curved realistic body
+  const bodyGeo = new THREE.SphereGeometry(0.85, 12, 10);
+  bodyGeo.scale(1.6, 0.95, 0.92);
+  const body = new THREE.Mesh(bodyGeo, bodyMat);
+  body.position.set(0, 1.35, 0);
+  body.castShadow = true;
+  cow.add(body);
+
+  // Black spots across body
+  cow.add(box(0.9, 0.6, 0.65, spotMat, -0.35, 1.6, 0.4));
+  cow.add(box(0.7, 0.5, 0.6, spotMat, 0.45, 1.45, -0.38));
+  cow.add(box(0.6, 0.4, 0.5, spotMat, -0.6, 1.35, -0.35));
+
+  // Head & Neck
+  const headGrp = new THREE.Group();
+  headGrp.position.set(1.3, 1.6, 0);
+  headGrp.add(box(0.7, 0.65, 0.55, bodyMat, 0, 0.1, 0));
+  // Pink Muzzle
+  headGrp.add(box(0.45, 0.32, 0.48, noseMat, 0.42, -0.05, 0));
+  // Curved Horns
+  const hL = cyl(0.05, 0.02, 0.4, hornMat, -0.1, 0.55, 0.35, 6);
+  hL.rotation.x = 0.4; hL.rotation.z = -0.2;
+  headGrp.add(hL);
+  const hR = cyl(0.05, 0.02, 0.4, hornMat, -0.1, 0.55, -0.35, 6);
+  hR.rotation.x = -0.4; hR.rotation.z = -0.2;
+  headGrp.add(hR);
+  // Cute Ears
+  const eL = box(0.22, 0.1, 0.08, bodyMat, -0.15, 0.35, 0.35);
+  eL.rotation.z = -0.2;
+  headGrp.add(eL);
+  const eR = box(0.22, 0.1, 0.08, bodyMat, -0.15, 0.35, -0.35);
+  eR.rotation.z = -0.2;
+  headGrp.add(eR);
+  // Bell collar
+  headGrp.add(box(0.18, 0.18, 0.14, mat(0xffb300, 0.4, 0.8), 0.1, -0.35, 0));
+
+  cow.add(headGrp);
+
+  // 4 Legs with Hooves
+  for (const [lx, lz] of [[-0.75, 0.38], [-0.75, -0.38], [0.75, 0.38], [0.75, -0.38]]) {
+    cow.add(cyl(0.12, 0.1, 0.8, bodyMat, lx, 0.45, lz, 8));
+    cow.add(cyl(0.12, 0.13, 0.14, hoofMat, lx, 0.07, lz, 8));
+  }
+
+  // Tail with tuft
+  cow.add(cyl(0.035, 0.02, 1.1, bodyMat, -1.25, 1.25, 0, 6));
+  cow.add(box(0.1, 0.22, 0.1, spotMat, -1.3, 0.7, 0));
 
   cow.position.set(x, 0, z);
   cow.rotation.y = ry;
@@ -1169,25 +2403,44 @@ function makeCowModel(x: number, z: number, ry: number): THREE.Group {
 
 function makeSheepModel(x: number, z: number, ry: number): THREE.Group {
   const sheep = new THREE.Group();
-  const woolMat = mat(0xFAFAFA, 0.95);
-  const faceMat = mat(0x3E3E3E, 0.85);
-  const legMat = mat(0x3E3E3E, 0.8);
+  const woolMat = mat(0xFBFBFB, 0.95);
+  const faceMat = mat(0x323232, 0.85);
+  const legMat = mat(0x282828, 0.85);
 
-  // Fluffy body (sphere-ish)
-  const bodyGeo = new THREE.SphereGeometry(0.7, 10, 8);
-  bodyGeo.scale(1.3, 0.9, 1.0);
-  const body = new THREE.Mesh(bodyGeo, woolMat);
-  body.position.set(0, 1.0, 0);
-  body.castShadow = true;
-  sheep.add(body);
+  // Ultra Fluffy Body (Multi-sphere cloud geometry)
+  const bodyCenter = new THREE.Mesh(new THREE.SphereGeometry(0.72, 10, 8), woolMat);
+  bodyCenter.scale.set(1.4, 0.95, 1.05);
+  bodyCenter.position.set(0, 0.95, 0);
+  bodyCenter.castShadow = true;
+  sheep.add(bodyCenter);
 
-  // Head
-  sheep.add(box(0.4, 0.45, 0.4, faceMat, 0.9, 1.1, 0));
-  // Legs
-  sheep.add(box(0.15, 0.5, 0.15, legMat, -0.4, 0.25, 0.3));
-  sheep.add(box(0.15, 0.5, 0.15, legMat, -0.4, 0.25, -0.3));
-  sheep.add(box(0.15, 0.5, 0.15, legMat, 0.4, 0.25, 0.3));
-  sheep.add(box(0.15, 0.5, 0.15, legMat, 0.4, 0.25, -0.3));
+  // Extra cloud wool bumps
+  for (const [bx, by, bz, br] of [
+    [-0.45, 1.05, 0.35, 0.38],
+    [0.45, 1.05, -0.35, 0.38],
+    [0.1, 1.2, 0.1, 0.45],
+    [-0.3, 0.9, -0.4, 0.36],
+  ] as const) {
+    const bump = new THREE.Mesh(new THREE.SphereGeometry(br, 8, 6), woolMat);
+    bump.position.set(bx, by, bz);
+    sheep.add(bump);
+  }
+
+  // Dark Head & Ears
+  const head = box(0.44, 0.42, 0.36, faceMat, 0.88, 1.1, 0);
+  sheep.add(head);
+  // Cute Floppy Ears
+  const earL = box(0.18, 0.08, 0.06, faceMat, 0.82, 1.22, 0.24);
+  earL.rotation.x = 0.3;
+  sheep.add(earL);
+  const earR = box(0.18, 0.08, 0.06, faceMat, 0.82, 1.22, -0.24);
+  earR.rotation.x = -0.3;
+  sheep.add(earR);
+
+  // 4 Slender Legs
+  for (const [lx, lz] of [[-0.45, 0.32], [-0.45, -0.32], [0.45, 0.32], [0.45, -0.32]]) {
+    sheep.add(cyl(0.07, 0.06, 0.6, legMat, lx, 0.3, lz, 6));
+  }
 
   sheep.position.set(x, 0, z);
   sheep.rotation.y = ry;
@@ -1197,33 +2450,43 @@ function makeSheepModel(x: number, z: number, ry: number): THREE.Group {
 function makeChickenModel(x: number, z: number, ry: number): THREE.Group {
   const chicken = new THREE.Group();
   const bodyMat = mat(0xD2691E, 0.85);
-  const headMat = mat(0xD2691E, 0.85);
   const beakMat = mat(0xFFA500, 0.7);
-  const combMat = mat(0xFF0000, 0.7);
+  const combMat = mat(0xE53935, 0.7);
   const legMat = mat(0xFFA500, 0.75);
 
-  // Body
-  const bodyGeo = new THREE.SphereGeometry(0.3, 8, 6);
-  bodyGeo.scale(1.2, 1.0, 0.9);
+  // Plump Body
+  const bodyGeo = new THREE.SphereGeometry(0.32, 8, 6);
+  bodyGeo.scale(1.25, 1.0, 0.9);
   const body = new THREE.Mesh(bodyGeo, bodyMat);
   body.position.set(0, 0.45, 0);
   body.castShadow = true;
   chicken.add(body);
 
-  // Head
-  const headGeo = new THREE.SphereGeometry(0.15, 8, 6);
-  const head = new THREE.Mesh(headGeo, headMat);
-  head.position.set(0.35, 0.65, 0);
+  // Wings
+  chicken.add(box(0.35, 0.22, 0.06, mat(0xB85418, 0.85), 0, 0.48, 0.32));
+  chicken.add(box(0.35, 0.22, 0.06, mat(0xB85418, 0.85), 0, 0.48, -0.32));
+
+  // Head & Neck
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), bodyMat);
+  head.position.set(0.35, 0.68, 0);
   head.castShadow = true;
   chicken.add(head);
 
   // Beak
-  chicken.add(box(0.12, 0.06, 0.06, beakMat, 0.52, 0.62, 0));
-  // Comb
-  chicken.add(box(0.08, 0.1, 0.06, combMat, 0.35, 0.78, 0));
-  // Legs
-  chicken.add(cyl(0.02, 0.02, 0.2, legMat, -0.08, 0.1, 0, 4));
-  chicken.add(cyl(0.02, 0.02, 0.2, legMat, 0.08, 0.1, 0, 4));
+  chicken.add(box(0.14, 0.06, 0.06, beakMat, 0.54, 0.65, 0));
+  // Red Crown Comb
+  chicken.add(box(0.12, 0.12, 0.04, combMat, 0.35, 0.84, 0));
+  // Red Wattle
+  chicken.add(box(0.06, 0.1, 0.04, combMat, 0.45, 0.56, 0));
+
+  // Fan Tail Feathers
+  const tail = box(0.18, 0.28, 0.08, mat(0x8B3A0F, 0.85), -0.38, 0.6, 0);
+  tail.rotation.z = 0.5;
+  chicken.add(tail);
+
+  // Legs & Claws
+  chicken.add(cyl(0.02, 0.02, 0.24, legMat, -0.06, 0.12, 0.08, 4));
+  chicken.add(cyl(0.02, 0.02, 0.24, legMat, -0.06, 0.12, -0.08, 4));
 
   chicken.position.set(x, 0, z);
   chicken.rotation.y = ry;
@@ -1425,16 +2688,41 @@ function buildStreetFurniture(g: THREE.Group, rand: () => number) {
   head.emissiveIntensity = 0.85;
 
   const lamps: [number, number][] = [
-    [-5.5, 7.0], [5.5, 7.0], [-6, 10.2], [6, 10.2],
-     [-19.2, 18], [12, 18], [-20, 18], [20, 18],
-     [-5.5, 30], [5.5, 30], [-18, 30], [18, 30],
-     [-19.2, 6], [12, 6], [-22, 22], [22, 22],
+    [-5.5, 7.0], [5.5, 7.0], [-6, 9.8], [6, 9.8],
+    [-19.2, 18.2], [12, 18.2], [-20, 18.2], [20, 18.2],
+    [-5.5, 30], [5.5, 30], [-18, 30], [18, 30],
+    [-19.2, 6], [12, 6], [-22, 22], [22, 22],
     [-8, -10], [8, -10],
-    [-28 * S, 10.4], [28 * S, 10.4], [-28 * S, 40 * S], [28 * S, 40 * S],
-    [0, 48 * S], [-40 * S, 10.4], [40 * S, 10.4], [0, -18 * S],
+    [-28 * S, 9.8], [28 * S, 9.8], [-28 * S, 40 * S], [28 * S, 40 * S],
+    [0, 48 * S], [-40 * S, 9.8], [40 * S, 9.8], [0, -18 * S],
   ];
+  // Create radial gradient texture for realistic ground light falloff
+  const poolCanvas = document.createElement("canvas");
+  poolCanvas.width = 128;
+  poolCanvas.height = 128;
+  const pctx = poolCanvas.getContext("2d")!;
+  const grad = pctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grad.addColorStop(0, "rgba(255,226,138,0.55)");
+  grad.addColorStop(0.25, "rgba(255,216,100,0.35)");
+  grad.addColorStop(0.55, "rgba(255,200,80,0.12)");
+  grad.addColorStop(1, "rgba(255,180,60,0.0)");
+  pctx.fillStyle = grad;
+  pctx.fillRect(0, 0, 128, 128);
+  const poolTex = new THREE.CanvasTexture(poolCanvas);
+
+  const poolMat = new THREE.MeshBasicMaterial({
+    map: poolTex,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+
+  // Daytime: bulb emissive is dim, PointLights OFF, ground pools hidden
+  head.emissiveIntensity = 0.25;
+
   for (let i = 0; i < lamps.length; i++) {
     const [x, z] = lamps[i];
+    if (isPointOnRoad(x, z, -0.4)) continue; // Never place lamp on road
     const lg = new THREE.Group();
     lg.add(cyl(0.07, 0.1, 3.8, pole, 0, 1.9, 0, 8));
     lg.add(box(0.08, 0.08, 0.85, pole, 0, 3.75, 0.35, false, false));
@@ -1443,18 +2731,29 @@ function buildStreetFurniture(g: THREE.Group, rand: () => number) {
     lg.add(bulb);
     lg.position.set(x, 0, z);
     g.add(lg);
-    if (i < 8) {
-      const pl = new THREE.PointLight(0xffe0a0, 0.55, 12, 2);
-      pl.position.set(x, 3.5, z + 0.7);
-      g.add(pl);
-    }
+
+    // Warm street illumination PointLight — starts OFF (daytime)
+    const pl = new THREE.PointLight(0xffe088, 0, 18, 1.6);
+    pl.position.set(x, 3.6, z + 0.75);
+    pl.userData.isStreetLamp = true;
+    g.add(pl);
+
+    // Realistic radial gradient ground light pool — starts hidden (daytime)
+    const lightPool = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), poolMat);
+    lightPool.rotation.x = -Math.PI / 2;
+    lightPool.position.set(x, 0.04, z + 0.75);
+    lightPool.visible = false;
+    lightPool.userData.isStreetLampPool = true;
+    g.add(lightPool);
   }
 
+  // Trash bins placed neatly along sidewalks, strictly avoiding all road lanes
   const bin = mat(0x455a64, 0.5, 0.4);
   for (const [x, z] of [
-     [-4.5, 5.5], [4.5, 5.5], [-8, 9.5], [8, 9.5], [-19.2, 18], [15, 18],
-    [-28 * S, 16], [28 * S, 16],
+    [-4.5, 5.5], [4.5, 5.5], [-8, 7.5], [8, 7.5], [-19.2, 18.2], [15, 18.2],
+    [-28 * S, 18.2], [28 * S, 18.2],
   ] as const) {
+    if (isPointOnRoad(x, z, 0.8)) continue;
     g.add(cyl(0.28, 0.32, 0.85, bin, x, 0.42, z, 10));
     g.add(cyl(0.3, 0.3, 0.08, mat(0x263238, 0.5), x, 0.88, z, 10));
   }
@@ -1501,8 +2800,8 @@ function buildTrees(g: THREE.Group, rand: () => number) {
 
   const spots: [number, number, number][] = [];
   for (const [x, z] of [
-    [-9, 4.2], [9, 4.2], [-11, 1], [11, 1],      [-10, -4], [18, -10],
-     [-14, 8], [14, 8], [-8, 18], [8, 18],
+    [-9, 4.2], [9, 4.2], [-11, 1], [11, 1], [-10, -4], [18, -10],
+    [-14, 6], [14, 6], [-8, 20], [8, 20],
   ] as const) spots.push([x, z, 0]);
 
   for (let i = 0; i < 40; i++) {
@@ -1521,11 +2820,11 @@ function buildTrees(g: THREE.Group, rand: () => number) {
   }
   for (const x of [-24, -16, -8, 8, 16, 24, -40, 40, -56, 56]) {
     const sx = Math.abs(x) > 30 ? x * S / 3 : x;
-    spots.push([sx, 18.5, 0]);
+    spots.push([sx, 20.5, 0]);
     spots.push([sx, 30.5 * S / 2, rand() > 0.5 ? 1 : 0]);
     spots.push([sx, 48 * S, 0]);
   }
-  for (const z of [-8, 2, 10, 26, 38, 60, -30]) {
+  for (const z of [-8, 2, 22, 26, 38, 60, -30]) {
     const sz = Math.abs(z) > 20 ? z * S / 2.5 : z;
     spots.push([-31 * S / 2, sz, 0]);
     spots.push([31 * S / 2, sz, 0]);
@@ -1534,8 +2833,12 @@ function buildTrees(g: THREE.Group, rand: () => number) {
   }
 
   for (const [x, z, type] of spots) {
-    // keep the central intersection (x=-14, z=14) clear of trees
-    if (x > -20 && x < -7 && z > 7 && z < 19.5) continue;
+    // 1. NEVER place trees on or near road asphalt (strict safety margin of 3.4m)
+    if (isPointOnRoad(x, z, 3.4)) continue;
+    // 2. Keep the central restaurant shop, parking area, and farm pasture clear
+    if (x > -18 && x < 22 && z > -25 && z < 20) continue;
+    if (x > -140 && x < 20 && z > 8 && z < 90) continue;
+
     const t = new THREE.Group();
     if (type === 1) {
       t.add(cyl(0.09, 0.13, 1.2, trunk, 0, 0.6, 0, 8));
@@ -1568,155 +2871,438 @@ function buildTrees(g: THREE.Group, rand: () => number) {
 export function makeCar(color: number, kind = 0): THREE.Group {
   const g = new THREE.Group();
   let col = color;
-  let L = 2.3, W = 1.12, hBody = 0.5;
-  let cabLen = 1.15, cabH = 0.52, cabY = 0.95, bed = false, van = false, taxi = false, police = false;
-  if (kind === 1) { L = 2.7; W = 1.16; hBody = 0.58; cabLen = 1.95; cabH = 0.95; cabY = 1.25; }
-  else if (kind === 2) { L = 2.55; W = 1.22; hBody = 0.6; cabLen = 1.4; cabH = 0.6; cabY = 1.15; }
-  else if (kind === 3) { L = 2.8; W = 1.16; hBody = 0.55; cabLen = 1.0; cabH = 0.6; cabY = 1.05; bed = true; }
-  else if (kind === 4) { L = 2.95; W = 1.32; hBody = 0.72; cabLen = 1.75; cabH = 0.95; cabY = 1.4; }
-  else if (kind === 5) { L = 3.4; W = 1.3; hBody = 0.72; cabLen = 2.7; cabH = 1.0; cabY = 1.32; van = true; }
-  else if (kind === 6) { L = 2.5; W = 1.28; hBody = 0.4; cabLen = 1.5; cabH = 0.5; cabY = 0.85; }
-  else if (kind === 7) { L = 2.5; W = 1.2; hBody = 0.5; cabLen = 1.4; cabH = 0.55; cabY = 1.0; taxi = true; col = 0xf1c40f; }
-  else if (kind === 8) { L = 2.7; W = 1.2; hBody = 0.55; cabLen = 1.6; cabH = 0.6; cabY = 1.1; police = true; col = 0xf2f2f2; }
 
-  const bodyM = mat(col, 0.35, 0.45);
-  const dark = mat(0x1a1a1a, 0.6, 0.3);
-  const chrome = mat(0xc0c0c0, 0.3, 0.85);
+  // Let's declare the standard materials
+  const bodyM = mat(col, 0.22, 0.65); // High-gloss automotive paint
+  const darkClad = mat(0x0f172a, 0.85); // Carbon fiber / matte black cladding
+  const chromeM = mat(0xf1f5f9, 0.15, 0.95); // Polished chrome
   const glassM = new THREE.MeshStandardMaterial({
-    color: 0x9fd2ec,
+    color: 0x0f172a,
+    roughness: 0.05,
+    metalness: 0.9,
     transparent: true,
-    opacity: 0.5,
-    metalness: 0.3,
-    roughness: 0.08,
+    opacity: 0.8,
   });
-  const wheelM = mat(0x111111, 0.9);
+  const tireM = mat(0x020617, 0.95); // Rubber tire
+  const rimM = mat(0x94a3b8, 0.25, 0.85); // Rim alloy
+  const caliperM = mat(0xef4444, 0.4, 0.6); // Red brake calipers
+  const hlMat = mat(0xf8fafc, 0.1); // Bright headlights
+  hlMat.emissive = new THREE.Color(0x38bdf8);
+  hlMat.emissiveIntensity = 0.95;
+  const tlMat = mat(0xef4444, 0.2); // Taillights
+  tlMat.emissive = new THREE.Color(0xd97706);
+  tlMat.emissiveIntensity = 0.9;
 
-  // lower body + shoulder
-  g.add(box(L, hBody, W, bodyM, 0, 0.42, 0));
-  g.add(box(L * 0.98, hBody * 0.7, W * 0.95, bodyM, 0, 0.42 + hBody * 0.5, 0));
+  // Wheel configuration defaults
+  let frontR = 0.28, frontW = 0.18;
+  let rearR = 0.28, rearW = 0.18;
+  let wheelOffsetZ = 0.02;
+  let carL = 2.5, carW = 1.2;
+  let hasUnderglow = false;
+  let underglowColor = 0x22d3ee; // cyan
 
-  if (bed) {
-    // pickup: cabin up front, open bed at the back
-    g.add(box(cabLen, cabH, W * 0.94, bodyM, -L * 0.26, cabY, 0));
-    g.add(box(cabLen * 0.82, cabH * 0.7, W * 0.82, glassM, -L * 0.26, cabY + 0.04, 0, false, false));
-    g.add(box(L * 0.52, 0.18, W * 0.96, mat(0x2b2b2b, 0.7), L * 0.22, 0.62, 0));
-    g.add(box(L * 0.52, 0.42, 0.1, bodyM, L * 0.22, 0.8, W * 0.47));
-    g.add(box(L * 0.52, 0.42, 0.1, bodyM, L * 0.22, 0.8, -W * 0.47));
-    g.add(box(0.1, 0.5, W * 0.94, bodyM, -L * 0.02, 0.8, 0));
-  } else if (van) {
-    // continuous long greenhouse with big side windows
-    g.add(box(L * 0.94, cabH, W * 0.92, bodyM, 0, cabY, 0));
-    g.add(box(L * 0.88, cabH * 0.78, W * 0.82, glassM, 0, cabY + 0.03, 0, false, false));
-    g.add(box(L * 0.96, 0.1, W * 0.9, bodyM, 0, cabY + cabH / 2 + 0.05, 0));
-    g.add(box(0.1, cabH * 0.7, W * 0.8, glassM, L * 0.44, cabY, 0, false, false));
-  } else {
-    // cabin / greenhouse with glass
-    g.add(box(cabLen, cabH, W * 0.92, bodyM, 0, cabY, 0));
-    g.add(box(cabLen * 0.9, cabH * 0.78, W * 0.82, glassM, 0, cabY + 0.03, 0, false, false));
-    g.add(box(cabLen * 0.96, 0.1, W * 0.9, bodyM, 0, cabY + cabH / 2 + 0.05, 0));
-    // slanted windshield / rear glass
-    g.add(box(0.12, cabH * 0.7, W * 0.8, glassM, cabLen / 2, cabY, 0, false, false));
-    g.add(box(0.12, cabH * 0.7, W * 0.8, glassM, -cabLen / 2, cabY, 0, false, false));
-  }
+  // Build specific geometry depending on the kind
+  if (kind === 0) {
+    // 🏎️ FORMULA 7 (Need For Madness F1 open-wheeler)
+    carL = 2.8; carW = 1.1;
+    frontR = 0.24; frontW = 0.16;
+    rearR = 0.36; rearW = 0.32; // Giant wide rear tires
+    wheelOffsetZ = 0.12;
 
-  if (taxi) {
-    g.add(box(0.34, 0.14, 0.5, dark, 0, cabY + cabH + 0.12, 0, false, false));
-    const sig = mat(0xffe082, 0.2);
-    sig.emissive = new THREE.Color(0xffd54f);
-    sig.emissiveIntensity = 0.6;
-    g.add(box(0.3, 0.08, 0.42, sig, 0, cabY + cabH + 0.22, 0, false, false));
-  }
-  if (police) {
-    g.add(box(0.5, 0.14, 0.26, dark, 0, cabY + cabH + 0.1, 0, false, false));
-    const rl = mat(0xff1744, 0.4);
-    rl.emissive = new THREE.Color(0xff1744);
-    rl.emissiveIntensity = 0.8;
-    const bl = mat(0x2979ff, 0.4);
-    bl.emissive = new THREE.Color(0x2979ff);
-    bl.emissiveIntensity = 0.8;
-    // roof light bar: rotated 90° and shifted to the right side of the roof
+    // Body: Ultra low narrow tube chassis
+    g.add(box(1.7, 0.24, 0.46, bodyM, 0.3, 0.25, 0, true, true));
+    // Narrow pointed nose cone
+    g.add(box(0.9, 0.15, 0.32, bodyM, 1.2, 0.2, 0, true, true));
+    // Tiny jet cockpit pod
+    g.add(box(0.48, 0.4, 0.42, glassM, -0.4, 0.52, 0, true, false));
+    // Side pod intakes
+    g.add(box(1.0, 0.26, 0.28, bodyM, 0.1, 0.25, 0.34, true, true));
+    g.add(box(1.0, 0.26, 0.28, bodyM, 0.1, 0.25, -0.34, true, true));
+    // F1 Front Wing (Low and wide)
+    g.add(box(0.18, 0.08, 1.35, darkClad, 1.5, 0.18, 0, true, false));
+    // F1 Rear Wing (Extremely high and wide)
+    g.add(box(0.24, 0.06, 1.45, bodyM, -1.2, 0.85, 0, true, false));
+    g.add(box(0.04, 0.65, 0.38, darkClad, -1.2, 0.5, 0.4, true, false));
+    g.add(box(0.04, 0.65, 0.38, darkClad, -1.2, 0.5, -0.4, true, false));
+
+  } else if (kind === 1) {
+    // 🏁 LEADFOOT (NFM Rally Racer with roof wing & quad spotlights)
+    carL = 2.4; carW = 1.15;
+    frontR = 0.32; frontW = 0.22; // High traction fat mud tires
+    rearR = 0.32; rearW = 0.22;
+    wheelOffsetZ = 0.04;
+
+    // Body: Compact curved body
+    g.add(box(carL * 0.95, 0.52, carW * 0.94, bodyM, 0, 0.44, 0, true, true));
+    g.add(box(1.25, 0.48, carW * 0.86, glassM, -0.1, 0.92, 0, true, false));
+    // A/B/C pillar overlays
+    g.add(box(0.06, 0.45, 0.04, darkClad, 0.45, 0.92, carW * 0.43));
+    g.add(box(0.06, 0.45, 0.04, darkClad, 0.45, 0.92, -carW * 0.43));
+    g.add(box(0.06, 0.45, 0.04, darkClad, -0.65, 0.92, carW * 0.43));
+    g.add(box(0.06, 0.45, 0.04, darkClad, -0.65, 0.92, -carW * 0.43));
+
+    // Massive overhead roof wing
+    g.add(box(0.85, 0.05, 1.4, darkClad, -0.4, 1.22, 0, true, false));
+    g.add(box(0.08, 0.3, 0.08, darkClad, -0.4, 1.08, 0.38));
+    g.add(box(0.08, 0.3, 0.08, darkClad, -0.4, 1.08, -0.38));
+
+    // Rally front metal bullbar
+    g.add(box(0.12, 0.38, 0.75, chromeM, carL / 2 + 0.02, 0.38, 0, true, false));
+    // 4 Spotlights on hood / bullbar
+    for (let i = 0; i < 4; i++) {
+      const spZ = -0.36 + i * 0.24;
+      g.add(cyl(0.1, 0.1, 0.06, hlMat, carL / 2 + 0.06, 0.52, spZ, 8));
+    }
+
+  } else if (kind === 2) {
+    // ⚙️ MIGHTY EIGHT (Need For Madness Classic Hotrod)
+    carL = 2.65; carW = 1.15;
+    frontR = 0.26; frontW = 0.16;
+    rearR = 0.34; rearW = 0.26; // stagger wheels
+    wheelOffsetZ = 0.08;
+
+    // Body: vintage chassis
+    g.add(box(1.5, 0.42, 0.72, bodyM, 0.4, 0.38, 0, true, true));
+    // Exposed chrome engine block
+    g.add(box(0.55, 0.38, 0.48, chromeM, 0.3, 0.65, 0, true, false));
+    // Dual blower scoops
+    g.add(cyl(0.08, 0.06, 0.14, darkClad, 0.2, 0.85, 0.08, 8));
+    g.add(cyl(0.08, 0.06, 0.14, darkClad, 0.2, 0.85, -0.08, 8));
+    // Rounded high passenger cabin (retro)
+    g.add(box(0.85, 0.58, 0.8, bodyM, -0.7, 0.72, 0, true, true));
+    g.add(box(0.72, 0.46, 0.74, glassM, -0.7, 0.74, 0, false, false));
+
+    // Exposed long side exhausts (4 chrome pipes per side)
+    for (let i = 0; i < 4; i++) {
+      const pipeX = 0.1 + i * 0.16;
+      g.add(cyl(0.04, 0.04, 0.52, chromeM, pipeX, 0.24, 0.44, 6));
+      g.add(cyl(0.04, 0.04, 0.52, chromeM, pipeX, 0.24, -0.44, 6));
+    }
+
+  } else if (kind === 3) {
+    // 👑 EL KING (Monster Truck / Lifted Muscle Pickup)
+    carL = 2.9; carW = 1.35;
+    frontR = 0.46; frontW = 0.34; // GIGANTIC wheels
+    rearR = 0.46; rearW = 0.34;
+    wheelOffsetZ = 0.08;
+
+    // Lifted body frame
+    g.add(box(carL, 0.56, carW * 0.94, bodyM, 0, 0.75, 0, true, true));
+    g.add(box(1.15, 0.52, carW * 0.88, glassM, -0.2, 1.25, 0, true, false));
+    // Giant supercharger scoop on hood
+    g.add(box(0.48, 0.32, 0.38, chromeM, 0.6, 1.15, 0, true, false));
+    // Red butterfly flaps
+    g.add(cyl(0.08, 0.08, 0.08, caliperM, 0.82, 1.15, 0.09, 8));
+    g.add(cyl(0.08, 0.08, 0.08, caliperM, 0.82, 1.15, -0.09, 8));
+
+    // Cargo Bed back walls
+    g.add(box(1.1, 0.36, 0.08, bodyM, -0.85, 0.95, carW * 0.46));
+    g.add(box(1.1, 0.36, 0.08, bodyM, -0.85, 0.95, -carW * 0.46));
+    g.add(box(0.08, 0.36, carW * 0.92, bodyM, -1.4, 0.95, 0));
+
+  } else if (kind === 4) {
+    // 🛡️ NUKE (Heavy Armored APC / Tactical Van)
+    carL = 3.2; carW = 1.4;
+    frontR = 0.34; frontW = 0.24;
+    rearR = 0.34; rearW = 0.42; // Dual tires width representation
+    wheelOffsetZ = 0.06;
+
+    // Heavy boxy plates body
+    g.add(box(carL * 0.96, 0.75, carW * 0.94, bodyM, 0, 0.52, 0, true, true));
+    // Armored glass windows
+    g.add(box(0.5, 0.45, carW * 0.88, glassM, 0.8, 0.9, 0, true, false));
+    g.add(box(0.9, 0.45, carW * 0.88, glassM, -0.3, 0.9, 0, true, false));
+
+    // Heavy steel bumper and crash bar
+    g.add(box(0.18, 0.55, carW * 0.98, darkClad, carL / 2 + 0.02, 0.38, 0, true, false));
+    // Hazard orange beacons on roof
+    g.add(cyl(0.12, 0.12, 0.15, mat(0xffa000, 0.1), -0.8, 1.35, 0.3, 8));
+    g.add(cyl(0.12, 0.12, 0.15, mat(0xffa000, 0.1), -0.8, 1.35, -0.3, 8));
+
+  } else if (kind === 5) {
+    // 🚀 RADICAL ONE (Single Jet Engine car)
+    carL = 3.0; carW = 1.25;
+    frontR = 0.26; frontW = 0.18;
+    rearR = 0.32; rearW = 0.24;
+    wheelOffsetZ = 0.06;
+    hasUnderglow = true;
+    underglowColor = 0xff5500; // red orange underglow
+
+    // Sleek needle body
+    g.add(box(carL * 0.94, 0.34, carW * 0.72, bodyM, 0, 0.32, 0, true, true));
+    // Fighter canopy
+    g.add(box(1.0, 0.44, 0.52, glassM, -0.1, 0.65, 0, true, false));
+    // Front stabilizer wings
+    g.add(box(0.2, 0.04, 1.3, bodyM, 0.8, 0.24, 0, true, false));
+
+    // Devasa Jet Thruster at rear
+    const thruster = cyl(0.34, 0.28, 0.75, chromeM, -1.15, 0.38, 0, 10);
+    thruster.rotation.z = Math.PI / 2;
+    g.add(thruster);
+    // Jet exhaust flame (Glowing orange cone)
+    const flameMat = mat(0xff3d00, 0.1);
+    flameMat.emissive = new THREE.Color(0xff6600);
+    flameMat.emissiveIntensity = 2.0;
+    const flame = cyl(0.22, 0.02, 0.45, flameMat, -1.65, 0.38, 0, 8);
+    flame.rotation.z = Math.PI / 2;
+    g.add(flame);
+
+  } else if (kind === 6) {
+    // 🌀 DRIFTER X (Exotic Wedge with Rocket Boosters)
+    carL = 2.65; carW = 1.32;
+    frontR = 0.28; frontW = 0.22;
+    rearR = 0.3; rearW = 0.26;
+    wheelOffsetZ = 0.05;
+    hasUnderglow = true;
+    underglowColor = 0xc084fc; // purple underglow
+
+    // Wedge chassis
+    g.add(box(carL, 0.32, carW * 0.92, bodyM, 0, 0.28, 0, true, true));
+    g.add(box(1.2, 0.42, carW * 0.82, glassM, -0.1, 0.62, 0, true, false));
+    // Side aerodynamics scoops
+    g.add(box(0.6, 0.24, 0.16, darkClad, -0.4, 0.34, carW * 0.45));
+    g.add(box(0.6, 0.24, 0.16, darkClad, -0.4, 0.34, -carW * 0.45));
+
+    // GT Wing
+    g.add(box(0.2, 0.04, carW * 0.98, darkClad, -1.15, 0.8, 0, true, false));
+    g.add(box(0.04, 0.46, 0.04, darkClad, -1.15, 0.55, 0.4));
+    g.add(box(0.04, 0.46, 0.04, darkClad, -1.15, 0.55, -0.4));
+
+    // Rocket booster pipes at the tail
+    g.add(cyl(0.07, 0.07, 0.18, chromeM, -carL / 2 - 0.08, 0.28, 0.16, 8));
+    g.add(cyl(0.07, 0.07, 0.18, chromeM, -carL / 2 - 0.08, 0.28, -0.16, 8));
+
+  } else if (kind === 7) {
+    // 🚖 HYBRID CITY CAB (Retro style checker taxi)
+    carL = 2.5; carW = 1.2;
+    frontR = 0.29; frontW = 0.18;
+    rearR = 0.29; rearW = 0.18;
+    col = 0xf5b041;
+
+    g.add(box(carL * 0.98, 0.46, carW * 0.92, bodyM, 0, 0.38, 0, true, true));
+    g.add(box(1.35, 0.52, carW * 0.86, glassM, 0, 0.84, 0, true, false));
+    // Checker strip
+    for (let i = 0; i < 7; i++) {
+      const cx = -0.9 + i * 0.3;
+      const chkM = mat(i % 2 === 0 ? 0x111111 : 0xffffff, 0.8);
+      g.add(box(0.15, 0.06, 0.015, chkM, cx, 0.42, carW * 0.47, false, false));
+      g.add(box(0.15, 0.06, 0.015, chkM, cx, 0.42, -carW * 0.47, false, false));
+    }
+    // Taxi roof sign
+    const signBox = new THREE.Group();
+    signBox.position.set(0, 1.2, 0);
+    const taxiLight = mat(0xfacc15, 0.2);
+    taxiLight.emissive = new THREE.Color(0xeab308);
+    taxiLight.emissiveIntensity = 0.9;
+    signBox.add(box(0.26, 0.15, 0.55, taxiLight, 0, 0, 0, false, false));
+    g.add(signBox);
+
+  } else if (kind === 8) {
+    // 🚓 POLICE INTERCEPTOR (Futurist interceptor with wings)
+    carL = 2.7; carW = 1.25;
+    frontR = 0.3; frontW = 0.2;
+    rearR = 0.3; rearW = 0.2;
+    col = 0x111827; // dark metallic blue-black
+
+    g.add(box(carL * 0.98, 0.48, carW * 0.92, bodyM, 0, 0.38, 0, true, true));
+    g.add(box(1.4, 0.54, carW * 0.86, glassM, 0, 0.88, 0, true, false));
+
+    // White door panel styling
+    g.add(box(1.1, 0.38, 0.02, mat(0xf8fafc, 0.4), 0, 0.38, carW * 0.47, false, false));
+    g.add(box(1.1, 0.38, 0.02, mat(0xf8fafc, 0.4), 0, 0.38, -carW * 0.47, false, false));
+
+    // Police bullbar
+    g.add(box(0.14, 0.48, 0.78, darkClad, carL / 2 + 0.02, 0.32, 0, true, false));
+
+    // Siren lightbar on roof
     const bar = new THREE.Group();
-    bar.add(box(0.24, 0.1, 0.26, rl, -0.13, 0, 0, false, false));
-    bar.add(box(0.24, 0.1, 0.26, bl, 0.13, 0, 0, false, false));
-    bar.rotation.y = Math.PI / 2;
-    bar.position.set(0, cabY + cabH + 0.2, 0.22);
+    bar.position.set(0, 1.25, 0);
+    bar.add(box(0.2, 0.05, 0.75, darkClad, 0, 0, 0, false, false));
+    const redStrobe = mat(0xef4444, 0.3);
+    redStrobe.emissive = new THREE.Color(0xef4444);
+    redStrobe.emissiveIntensity = 1.0;
+    const blueStrobe = mat(0x3b82f6, 0.3);
+    blueStrobe.emissive = new THREE.Color(0x3b82f6);
+    blueStrobe.emissiveIntensity = 1.0;
+    bar.add(box(0.18, 0.08, 0.32, redStrobe, 0, 0.06, 0.2, false, false));
+    bar.add(box(0.18, 0.08, 0.32, blueStrobe, 0, 0.06, -0.2, false, false));
     g.add(bar);
-    g.add(box(L * 0.22, hBody * 0.9, 0.04, dark, 0.4, 0.45, W / 2 + 0.01, false, false));
-    g.add(box(L * 0.22, hBody * 0.9, 0.04, dark, 0.4, 0.45, -W / 2 - 0.01, false, false));
+
+  } else if (kind === 9) {
+    // 📐 CYBER EV TRUCK (Need For Madness Cyber-angular wedge)
+    carL = 3.05; carW = 1.34;
+    frontR = 0.33; frontW = 0.22;
+    rearR = 0.33; rearW = 0.22;
+    col = 0x94a3b8; // steel silver
+
+    // Sharp wedge chassis
+    const cyberRoof = box(2.0, 0.58, carW * 0.9, bodyM, -0.1, 0.95, 0);
+    cyberRoof.rotation.z = -0.06;
+    g.add(cyberRoof);
+    g.add(box(carL, 0.6, carW * 0.92, bodyM, 0, 0.42, 0, true, true));
+    g.add(box(1.8, 0.5, carW * 0.86, glassM, -0.1, 0.98, 0, false, false));
+
+    // Full horizontal LED Far stripe (front & rear)
+    g.add(box(0.04, 0.06, carW * 0.9, hlMat, carL / 2 + 0.03, 0.62, 0, false, false));
+    g.add(box(0.04, 0.06, carW * 0.9, tlMat, -carL / 2 - 0.03, 0.62, 0, false, false));
+
+  } else {
+    // 🏆 HYPERCAR FORMULA GT (Formula LeMans hybrid)
+    carL = 2.8; carW = 1.35;
+    frontR = 0.28; frontW = 0.24;
+    rearR = 0.32; rearW = 0.3;
+    wheelOffsetZ = 0.05;
+    hasUnderglow = true;
+    underglowColor = 0xa855f7; // purple underglow
+
+    // Aero body shell
+    g.add(box(carL * 0.98, 0.3, carW * 0.92, bodyM, 0, 0.26, 0, true, true));
+    g.add(box(1.3, 0.42, carW * 0.8, glassM, -0.1, 0.56, 0, true, false));
+
+    // Central longitudinal Shark Fin
+    g.add(box(0.8, 0.34, 0.04, darkClad, -0.7, 0.72, 0));
+
+    // Huge dual level high rear wing
+    g.add(box(0.24, 0.04, carW * 1.05, bodyM, -1.2, 0.82, 0, true, false));
+    g.add(box(0.06, 0.45, 0.06, darkClad, -1.2, 0.55, 0.45));
+    g.add(box(0.06, 0.45, 0.06, darkClad, -1.2, 0.55, -0.45));
   }
 
-  // hood / trunk caps
-  g.add(box(L * 0.22, 0.14, W * 0.96, bodyM, L * 0.42, 0.42 + hBody * 0.55, 0));
-  g.add(box(L * 0.22, 0.14, W * 0.96, bodyM, -L * 0.42, 0.42 + hBody * 0.55, 0));
+  // ── UNDERGLOW GLOW MESH ──
+  if (hasUnderglow) {
+    const glowMat = mat(underglowColor, 0.1);
+    glowMat.emissive = new THREE.Color(underglowColor);
+    glowMat.emissiveIntensity = 1.3;
+    g.add(box(carL * 0.75, 0.02, carW * 0.85, glowMat, 0, 0.05, 0, false, false));
+  }
 
-  // headlights + tail lights
-  const hl = mat(0xfff8e1, 0.3);
-  hl.emissive = new THREE.Color(0xffe082);
-  hl.emissiveIntensity = 0.5;
-  g.add(box(0.08, 0.14, 0.3, hl, L / 2 + 0.02, 0.5, 0.34, false, false));
-  g.add(box(0.08, 0.14, 0.3, hl, L / 2 + 0.02, 0.5, -0.34, false, false));
-  g.userData.hlMat = hl;
-  const tl = mat(0xc62828, 0.4);
-  tl.emissive = new THREE.Color(0xff1744);
-  tl.emissiveIntensity = 0.4;
-  g.add(box(0.07, 0.14, 0.3, tl, -L / 2 - 0.02, 0.52, 0.34, false, false));
-  g.add(box(0.07, 0.14, 0.3, tl, -L / 2 - 0.02, 0.52, -0.34, false, false));
+  // ── STANDARD OR CUSTOM EXHAUSTS, MIRRORS, FAR LIGHTS ──
+  if (kind !== 0) {
+    // Projector Headlights
+    g.add(box(0.08, 0.12, 0.26, hlMat, carL / 2 + 0.02, 0.38, carW * 0.36, false, false));
+    g.add(box(0.08, 0.12, 0.26, hlMat, carL / 2 + 0.02, 0.38, -carW * 0.36, false, false));
 
-  // bumpers + mirrors
-  g.add(box(0.16, 0.2, W * 0.96, dark, L / 2 + 0.04, 0.3, 0, false, false));
-  g.add(box(0.16, 0.2, W * 0.96, dark, -L / 2 - 0.04, 0.3, 0, false, false));
-  g.add(box(0.1, 0.1, 0.06, dark, cabLen / 2 - 0.1, cabY + 0.05, W / 2 + 0.02, false, false));
-  g.add(box(0.1, 0.1, 0.06, dark, cabLen / 2 - 0.1, cabY + 0.05, -W / 2 - 0.02, false, false));
+    // Taillights
+    g.add(box(0.06, 0.1, 0.28, tlMat, -carL / 2 - 0.02, 0.4, carW * 0.36, false, false));
+    g.add(box(0.06, 0.1, 0.28, tlMat, -carL / 2 - 0.02, 0.4, -carW * 0.36, false, false));
 
-  // wheels with arches
-  const wx = L / 2 - 0.45;
-  const wz = W / 2 - 0.04;
+    // Side mirrors with amber lights
+    const mirrorMat = darkClad;
+    const amberMat = mat(0xf59e0b, 0.3);
+    amberMat.emissive = new THREE.Color(0xf59e0b);
+    amberMat.emissiveIntensity = 0.6;
+    for (const sz of [carW / 2 + 0.08, -carW / 2 - 0.08]) {
+      const mir = new THREE.Group();
+      mir.position.set(0.35, 0.68, sz);
+      mir.add(box(0.14, 0.09, 0.1, mirrorMat, 0, 0, 0, false, false));
+      mir.add(box(0.06, 0.04, 0.02, amberMat, 0.02, 0, sz > 0 ? 0.05 : -0.05, false, false));
+      g.add(mir);
+    }
+  }
+
+  // ── High-Fidelity Alloy Wheels & Brake Calipers ──
+  const wx = carL / 2 - 0.44;
+  const wz = carW / 2 + wheelOffsetZ;
+
+  const allWheels: THREE.Group[] = [];
+  const frontWheels: THREE.Group[] = [];
+
   for (const [sx, sz] of [[wx, wz], [wx, -wz], [-wx, wz], [-wx, -wz]] as const) {
-    g.add(box(0.5, 0.18, 0.12, dark, sx, 0.4, sz > 0 ? W / 2 + 0.02 : -W / 2 - 0.02, false, false));
-    const wh = cyl(0.29, 0.29, 0.2, wheelM, sx, 0.29, sz, 16);
-    wh.rotation.x = Math.PI / 2;
-    g.add(wh);
-    const rim = cyl(0.15, 0.15, 0.22, chrome, sx, 0.29, sz, 10);
+    const wheelGroup = new THREE.Group();
+    const isFront = (sx === wx);
+    const wR = isFront ? frontR : rearR;
+    const wW = isFront ? frontW : rearW;
+    const yPos = wR; // wheel touches the ground
+
+    wheelGroup.position.set(sx, yPos, sz);
+    wheelGroup.userData.isFront = isFront;
+
+    // Dark rubber tire
+    const tire = cyl(wR, wR, wW, tireM, 0, 0, 0, 18);
+    tire.rotation.x = Math.PI / 2;
+    wheelGroup.add(tire);
+    wheelGroup.userData.tireMesh = tire;
+
+    // Alloy Rim
+    const rim = cyl(wR * 0.68, wR * 0.68, wW + 0.01, rimM, 0, 0, 0, 14);
     rim.rotation.x = Math.PI / 2;
-    g.add(rim);
+    wheelGroup.add(rim);
+
+    // 5-Spoke Star Geometry
+    for (let sp = 0; sp < 5; sp++) {
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(wR * 0.65, 0.04, wW + 0.02), rimM);
+      spoke.rotation.y = (sp * Math.PI * 2) / 5;
+      wheelGroup.add(spoke);
+    }
+
+    // Red Brake Disc & Caliper inside rim
+    const disc = cyl(wR * 0.52, wR * 0.52, wW * 0.5, mat(0x64748b, 0.3, 0.8), 0, 0, 0, 10);
+    disc.rotation.x = Math.PI / 2;
+    wheelGroup.add(disc);
+    const caliper = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, wW + 0.015), caliperM);
+    caliper.position.set(0.06, 0.06, 0);
+    wheelGroup.add(caliper);
+
+    allWheels.push(wheelGroup);
+    if (isFront) frontWheels.push(wheelGroup);
+
+    g.add(wheelGroup);
   }
 
-  // headlight beams (subtle volumetric glow)
-  const beamMat = new THREE.MeshBasicMaterial({
-    color: 0xfff2c0,
-    transparent: true,
-    opacity: 0.09,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const beams: THREE.Object3D[] = [];
-  for (const sz of [0.34, -0.34]) {
-    const beam = new THREE.Mesh(new THREE.ConeGeometry(0.5, 3.0, 14, 1, true), beamMat);
-    beam.rotation.z = Math.PI / 2;
-    beam.position.set(L / 2 + 1.5, 0.5, sz);
-    g.add(beam);
-    beams.push(beam);
-  }
-  g.userData.beams = beams;
-
-  // under shadow
-  const sh = new THREE.Mesh(
-    new THREE.CircleGeometry(L * 0.5, 16),
-    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22 }),
-  );
-  sh.rotation.x = -Math.PI / 2;
-  sh.position.y = 0.02;
-  sh.scale.set(1, 0.55, 1);
-  g.add(sh);
-
+  g.userData.wheels = allWheels;
+  g.userData.frontWheels = frontWheels;
   return g;
 }
 
-// turn a car's headlights (emissive lamps + beams) on/off
+// turn a car's headlights (emissive lamps) on/off
 export function setHeadlights(car: THREE.Object3D, on: boolean) {
-  const ud = car.userData as { hlMat?: THREE.MeshStandardMaterial; beams?: THREE.Object3D[] };
-  if (ud.hlMat) ud.hlMat.emissiveIntensity = on ? 0.5 : 0.0;
-  if (ud.beams) for (const b of ud.beams) b.visible = on;
+  const ud = car.userData as { hlMat?: THREE.MeshStandardMaterial; tlMat?: THREE.MeshStandardMaterial };
+  if (ud.hlMat) ud.hlMat.emissiveIntensity = on ? 0.95 : 0.0;
+  if (ud.tlMat) ud.tlMat.emissiveIntensity = on ? 0.85 : 0.2;
+}
+
+// Global City Night Mode controller
+export function setCityNightMode(anim: CityAnim, isNight: boolean) {
+  // 1. All vehicles turn on headlights & taillights at night
+  for (const c of anim.cars) {
+    setHeadlights(c.root, isNight);
+  }
+  for (const p of anim.parkers) {
+    setHeadlights(p.root, isNight);
+  }
+  if (anim.bus) {
+    setHeadlights(anim.bus.root, isNight);
+  }
+
+  // 2. Traverse city group for streetlamps, building windows, and area lights
+  if (anim.parentGroup) {
+    anim.parentGroup.traverse((obj) => {
+      // Tagged streetlamp PointLights: ON at night, OFF in day
+      if (obj instanceof THREE.PointLight && obj.userData.isStreetLamp) {
+        obj.intensity = isNight ? 2.2 : 0;
+        return;
+      }
+      // Tagged ground light pools: visible at night, hidden in day
+      if (obj instanceof THREE.Mesh && obj.userData.isStreetLampPool) {
+        obj.visible = isNight;
+        return;
+      }
+      // Building window emissive glow
+      if (obj instanceof THREE.Mesh) {
+        const m = obj.material;
+        if (m instanceof THREE.MeshStandardMaterial && m.emissive) {
+          // Streetlamp bulb emissive (warm yellow emitters)
+          if (m.emissive.r > 0.85 && m.emissive.g > 0.75 && m.emissive.b < 0.6) {
+            m.emissiveIntensity = isNight ? 1.2 : 0.25;
+          }
+          // Building warm window glow
+          else if (m.emissive.r > 0.3 || m.emissive.g > 0.3) {
+            m.emissiveIntensity = isNight ? 1.15 : 0.3;
+          }
+        }
+      }
+    });
+  }
 }
 
 function makeBus(): THREE.Group {
@@ -1871,7 +3457,7 @@ function endBusStop(anim: CityAnim) {
 function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
   // NS Main Road (x = -14)
   for (let i = 0; i < 12; i++) {
-    const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 9));
+    const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 11));
     const dir = i % 2 === 0 ? 1 : -1;
     const laneX = getRightLaneOffset("z", -14, dir);
     const z = -30 * S + i * 18 * S * 0.45 + rand() * 4;
@@ -1892,7 +3478,7 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
   }
   // EW Main Road (z = 14)
   for (let i = 0; i < 10; i++) {
-    const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 9));
+    const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 11));
     const dir = i % 2 === 0 ? 1 : -1;
     const laneZ = getRightLaneOffset("x", 14, dir);
     const x = -35 * S + i * 18 * S * 0.4 + rand() * 3;
@@ -1913,7 +3499,7 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
   }
   // Outer NS Roads (x = -28*S and x = 28*S)
   for (let i = 0; i < 8; i++) {
-    const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 9));
+    const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 11));
     const z = -20 * S + i * 16 * S * 0.5;
     const roadX = (i % 2 === 0 ? -28 : 28) * S;
     const dir = i % 2 === 0 ? 1 : -1;
@@ -1938,101 +3524,397 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
 
 
 function buildParkingLot(g: THREE.Group, anim: CityAnim) {
-  // bigger parking lot on the empty green land to the right (east) of the shop
-  const cx = 12;
-  const cz = -4.5;
-  const padW = 9;
-  const padD = 15;
-  const asphalt = mat(0x2f343a, 0.95);
-  g.add(planeY(padW, padD, asphalt, cx, 0.012, cz));
-  const line = mat(0xe8e4da, 0.7);
-  line.emissive = new THREE.Color(0x222222);
-  line.emissiveIntensity = 0.05;
-  g.add(planeY(padW, 0.1, line, cx, 0.02, cz - padD / 2));
-  g.add(planeY(padW, 0.1, line, cx, 0.02, cz + padD / 2));
-  g.add(planeY(0.1, padD, line, cx - padW / 2, 0.02, cz));
-  g.add(planeY(0.1, padD, line, cx + padW / 2, 0.02, cz));
-  g.add(planeY(padW - 1, 0.08, line, cx, 0.02, cz));
+  // ── High-Quality Expanded Parking Lot (Side + Rear of Shop) ──
+  const asphalt = mat(0x272b30, 0.95);
+  const lineMat = mat(0xffffff, 0.6);
+  lineMat.emissive = new THREE.Color(0x333333);
+  lineMat.emissiveIntensity = 0.08;
+  const yellowLine = mat(0xffcc00, 0.6);
+  const blueBay = mat(0x1976d2, 0.85);
+  const curbMat = mat(0x8c9298, 0.85);
+  const bumperMat = mat(0xd0d5dc, 0.8);
+  const poleMat = mat(0x3a3f45, 0.8);
+  const lightLamp = mat(0xfff8e7, 0.2);
+  lightLamp.emissive = new THREE.Color(0xffe8aa);
+  lightLamp.emissiveIntensity = 0.8;
+
+  // 1. Asphalt Ground Plaza (L-Shape: Side Wing + Back Wing)
+  // Side wing (East of shop): X from 7.5 to 19.5 (W=12), Z from 4.5 to -7.5 (D=12)
+  g.add(planeY(12, 12, asphalt, 13.5, 0.012, -1.5));
+  // Back wing (Behind shop): X from -8.0 to 19.5 (W=27.5), Z from -7.5 to -21.5 (D=14)
+  g.add(planeY(27.5, 14, asphalt, 5.75, 0.012, -14.5));
+
+  // 2. Concrete Border Curbs along outer perimeters
+  // East outer curb
+  g.add(box(0.25, 0.14, 26, curbMat, 19.5, 0.07, -8.5));
+  anim.colliders.push({ id: "curb_lot_e", minX: 19.3, maxX: 19.7, minZ: -21.5, maxZ: 4.5 });
+  // North outer curb (behind shop)
+  g.add(box(27.8, 0.14, 0.25, curbMat, 5.75, 0.07, -21.5));
+  anim.colliders.push({ id: "curb_lot_n", minX: -8.0, maxX: 19.5, minZ: -21.7, maxZ: -21.3 });
+  // West outer curb (north section behind shop)
+  g.add(box(0.25, 0.14, 14.2, curbMat, -8.0, 0.07, -14.5));
+  anim.colliders.push({ id: "curb_lot_w", minX: -8.2, maxX: -7.8, minZ: -21.5, maxZ: -7.5 });
+  // South inner curb behind shop building wall
+  g.add(box(15.8, 0.14, 0.25, curbMat, 0.0, 0.07, -7.5));
+  anim.colliders.push({ id: "curb_lot_s", minX: -8.0, maxX: 8.0, minZ: -7.7, maxZ: -7.3 });
+  // South entry curb border
+  g.add(box(12.2, 0.14, 0.25, curbMat, 13.5, 0.07, 4.5));
+
+  // 3. Crisp Parking Bays (U-Shaped / Boxed Bays with high contrast)
+  const drawBoxBay = (cx: number, cz: number, w: number, d: number, headingAxis: "x" | "z", isVip = false) => {
+    const hw = w / 2;
+    const hd = d / 2;
+    const m = isVip ? yellowLine : lineMat;
+
+    if (isVip) {
+      // Blue base pad for accessible/VIP bay
+      g.add(planeY(w - 0.2, d - 0.2, blueBay, cx, 0.015, cz));
+      // White VIP icon marking
+      g.add(planeY(0.7, 0.7, lineMat, cx, 0.018, cz));
+    }
+
+    if (headingAxis === "x") {
+      // Stall along X axis (vehicle enters horizontally)
+      g.add(planeY(w, 0.1, m, cx, 0.02, cz - hd));
+      g.add(planeY(w, 0.1, m, cx, 0.02, cz + hd));
+      g.add(planeY(0.1, d, m, cx + hw, 0.02, cz));
+    } else {
+      // Stall along Z axis (vehicle enters vertically)
+      g.add(planeY(0.1, d, m, cx - hw, 0.02, cz));
+      g.add(planeY(0.1, d, m, cx + hw, 0.02, cz));
+      g.add(planeY(w, 0.1, m, cx, 0.02, cz + hd));
+    }
+  };
 
   const spots: { x: number; z: number; ry: number }[] = [];
-  const rows = [cz - 7.5, cz - 4.5, cz - 1.5, cz + 1.5];
-  const faces = [-Math.PI / 2, Math.PI / 2];
-  for (let r = 0; r < rows.length; r++) {
-    for (let i = 0; i < 4; i++) {
-      const x = cx - 3 + i * 2;
-      spots.push({ x, z: rows[r], ry: faces[r % 2] });
-      g.add(planeY(0.08, 4.4, line, x - 1.5, 0.02, rows[r]));
-    }
+
+  // A) SIDE LOT BAYS (East of Shop)
+  const sideZRows = [2.2, -0.8, -3.8];
+  for (const sz of sideZRows) {
+    // West bay (facing shop wall)
+    drawBoxBay(10.5, sz, 4.8, 2.6, "x");
+    g.add(box(0.22, 0.16, 1.8, bumperMat, 8.4, 0.08, sz));
+    // Physical collider for bumper so cars stop and cannot pass over
+    anim.colliders.push({
+      id: "bumper_side_w_" + sz,
+      minX: 8.2,
+      maxX: 8.6,
+      minZ: sz - 0.9,
+      maxZ: sz + 0.9,
+    });
+    spots.push({ x: 10.5, z: sz, ry: -Math.PI / 2 });
+
+    // East bay (facing east curb)
+    drawBoxBay(16.5, sz, 4.8, 2.6, "x");
+    g.add(box(0.22, 0.16, 1.8, bumperMat, 18.6, 0.08, sz));
+    // Physical collider for bumper
+    anim.colliders.push({
+      id: "bumper_side_e_" + sz,
+      minX: 18.4,
+      maxX: 18.8,
+      minZ: sz - 0.9,
+      maxZ: sz + 0.9,
+    });
+    spots.push({ x: 16.5, z: sz, ry: Math.PI / 2 });
   }
+
+  // B) REAR LOT BAYS (North behind Shop)
+  const backXCols = [-5.5, -2.5, 0.5, 3.5, 6.5, 9.5, 12.5, 15.5];
+  for (let i = 0; i < backXCols.length; i++) {
+    const bx = backXCols[i];
+    const isVip = i < 2; // first 2 spots near restaurant rear door
+
+    // South bay (facing shop back wall)
+    drawBoxBay(bx, -11.0, 2.6, 4.8, "z", isVip);
+    g.add(box(1.8, 0.16, 0.22, bumperMat, bx, 0.08, -8.8));
+    // Physical collider for bumper
+    anim.colliders.push({
+      id: "bumper_rear_s_" + bx,
+      minX: bx - 0.9,
+      maxX: bx + 0.9,
+      minZ: -9.0,
+      maxZ: -8.6,
+    });
+    spots.push({ x: bx, z: -11.0, ry: 0 });
+
+    // North bay (facing north fence/curb)
+    drawBoxBay(bx, -18.0, 2.6, 4.8, "z");
+    g.add(box(1.8, 0.16, 0.22, bumperMat, bx, 0.08, -20.2));
+    // Physical collider for bumper
+    anim.colliders.push({
+      id: "bumper_rear_n_" + bx,
+      minX: bx - 0.9,
+      maxX: bx + 0.9,
+      minZ: -20.4,
+      maxZ: -20.0,
+    });
+    spots.push({ x: bx, z: -18.0, ry: Math.PI });
+  }
+
+  // 4. Directional White Driving Arrows on asphalt driving lanes
+  const drawArrow = (ax: number, az: number, rot: number) => {
+    const arr = new THREE.Group();
+    arr.position.set(ax, 0.02, az);
+    arr.rotation.y = rot;
+    arr.add(planeY(0.2, 1.2, lineMat, 0, 0, 0));
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.35, 0.6, 3), lineMat);
+    head.rotation.x = -Math.PI / 2;
+    head.position.set(0, 0, 0.7);
+    arr.add(head);
+    g.add(arr);
+  };
+  drawArrow(13.5, 1.0, Math.PI); // entering side lane towards back
+  drawArrow(13.5, -6.0, Math.PI); // turning into back lot
+  drawArrow(6.0, -14.5, -Math.PI / 2); // driving through rear lot towards west
+  drawArrow(-1.0, -14.5, -Math.PI / 2);
+
+  // 6. Modern LED Parking Light Poles with warm illumination
+  const makeLightPole = (px: number, pz: number) => {
+    const pole = new THREE.Group();
+    pole.position.set(px, 0, pz);
+    pole.add(cyl(0.08, 0.12, 4.5, poleMat, 0, 2.25, 0, 8));
+    // T-arm
+    pole.add(box(1.6, 0.12, 0.12, poleMat, 0, 4.45, 0));
+    // Lamps
+    pole.add(box(0.5, 0.15, 0.35, poleMat, -0.6, 4.4, 0));
+    pole.add(planeY(0.4, 0.28, lightLamp, -0.6, 4.32, 0));
+    pole.add(box(0.5, 0.15, 0.35, poleMat, 0.6, 4.4, 0));
+    pole.add(planeY(0.4, 0.28, lightLamp, 0.6, 4.32, 0));
+    g.add(pole);
+  };
+  makeLightPole(19.0, 3.8);
+  makeLightPole(19.0, -14.5);
+  makeLightPole(5.5, -21.0);
+  makeLightPole(-7.5, -21.0);
+
+  // 7. Parking Signpost "P" at entrance
+  const signGroup = new THREE.Group();
+  signGroup.position.set(18.8, 0, 3.8);
+  signGroup.add(box(0.12, 2.6, 0.12, poleMat, 0, 1.3, 0));
+  const signBoard = box(0.9, 0.9, 0.1, mat(0x1976d2, 0.5), 0, 2.6, 0);
+  signGroup.add(signBoard);
+  const pText = planeY(0.5, 0.6, mat(0xffffff, 0.5), 0, 0, 0);
+  pText.rotation.x = Math.PI / 2;
+  pText.position.set(0, 2.6, 0.06);
+  signGroup.add(pText);
+  g.add(signGroup);
+
   anim.parkingSpots = spots;
 }
 
 function makePedestrian(seed: number, rand: () => number): THREE.Group {
   const g = new THREE.Group();
-  const skins = [0xf1c27d, 0xe0ac69, 0xc68642, 0x8d5524, 0xffdbac, 0xd4a574];
-  const shirts = [0x3498db, 0xe74c3c, 0x2ecc71, 0x9b59b6, 0xf39c12, 0x1abc9c, 0xecf0f1, 0x34495e];
-  const pants = [0x2c3e50, 0x1a237e, 0x3e2723, 0x37474f, 0x4a148c, 0x5d4037];
-  const hairs = [0x1a1a1a, 0x3e2723, 0x5d4037, 0xd4a574, 0x8d6e63, 0x212121];
+  const skins = [0xf3c59a, 0xe0ac69, 0xc68642, 0x8d5524, 0xffd8b8, 0xd4a574];
+  const shirts = [0x3498db, 0xe74c3c, 0x2ecc71, 0x9b59b6, 0xf39c12, 0x1abc9c, 0x2c3e50, 0xd35400, 0x16a085, 0x34495e];
+  const pants = [0x2c3e50, 0x1a237e, 0x37474f, 0x4a148c, 0x5d4037, 0x212121, 0x455a64];
+  const hairs = [0x1a1a1a, 0x3e2723, 0x5d4037, 0xd4a574, 0x8d6e63, 0x212121, 0x9e7d62];
+  const sneakers = [0xf5f5f5, 0xe74c3c, 0x3498db, 0x2ecc71, 0x212121, 0xf39c12];
 
   const skin = skins[seed % skins.length];
   const shirt = shirts[Math.floor(rand() * shirts.length)];
   const pant = pants[seed % pants.length];
   const hair = hairs[seed % hairs.length];
-  const skinM = mat(skin, 0.72);
-  const shirtM = mat(shirt, 0.68);
-  const pantsM = mat(pant, 0.78);
-  const shoeM = mat(0x1a1a1a, 0.55, 0.1);
-  const hairM = mat(hair, 0.88);
+  const snkCol = sneakers[seed % sneakers.length];
 
-  const s = 0.92 + (seed % 5) * 0.03;
+  const skinM = mat(skin, 0.7);
+  const shirtM = mat(shirt, 0.65);
+  const pantsM = mat(pant, 0.75);
+  const soleM = mat(0xffffff, 0.8);
+  const shoeM = mat(snkCol, 0.6);
+  const hairM = mat(hair, 0.85);
+  const darkM = mat(0x1a1a1a, 0.6);
 
-  // legs (pivot at hip so they can swing while walking)
+  const style = seed % 5;
+  const s = 0.95 + (seed % 4) * 0.03;
+
+  // 1. Legs & Chunky Sneakers (Pivot at hip)
   const legL = new THREE.Group();
   const legR = new THREE.Group();
-  for (const [i, lx] of [-0.12, 0.12].entries()) {
+  for (const [i, lx] of [-0.13, 0.13].entries()) {
     const leg = i === 0 ? legL : legR;
     leg.position.set(lx * s, 0.72, 0);
-    leg.add(cyl(0.07, 0.08, 0.55, pantsM, 0, -0.27, 0, 8));
-    leg.add(box(0.14, 0.1, 0.28, shoeM, 0, -0.66, 0.04));
+
+    // Thigh & Shin
+    leg.add(cyl(0.08, 0.075, 0.52, pantsM, 0, -0.26, 0, 10));
+    // Pant cuff
+    leg.add(box(0.18, 0.05, 0.18, pantsM, 0, -0.48, 0));
+
+    // Chunky Streetwear Sneaker
+    // Sole
+    leg.add(box(0.18, 0.08, 0.32, soleM, 0, -0.66, 0.05));
+    // Upper
+    leg.add(box(0.16, 0.1, 0.28, shoeM, 0, -0.58, 0.04));
+    // Toe cap
+    leg.add(box(0.15, 0.06, 0.1, soleM, 0, -0.62, 0.15));
+
     g.add(leg);
   }
-  // hips + torso
-  g.add(box(0.38 * s, 0.22, 0.22, pantsM, 0, 0.78, 0));
-  g.add(box(0.42 * s, 0.55, 0.26, shirtM, 0, 1.2, 0));
-  // arms (pivot at shoulder)
+
+  // 2. Hips & Torso
+  g.add(box(0.38 * s, 0.18, 0.22, pantsM, 0, 0.78, 0));
+  // Belt with metal buckle
+  g.add(box(0.39 * s, 0.05, 0.23, darkM, 0, 0.88, 0));
+  g.add(box(0.08, 0.06, 0.24, mat(0xd4af37, 0.4, 0.8), 0, 0.88, 0));
+
+  // Torso / Shirt
+  g.add(box(0.42 * s, 0.52, 0.26, shirtM, 0, 1.18, 0));
+
+  // Outfit Variations (Hoodie / Jacket / Collar)
+  if (style === 0 || style === 2) {
+    // Hoodie pocket & hood
+    g.add(box(0.24, 0.14, 0.05, shirtM, 0, 1.05, 0.14));
+    // Hood at back
+    g.add(box(0.28, 0.22, 0.12, shirtM, 0, 1.4, -0.14));
+  } else if (style === 1) {
+    // Open jacket over white t-shirt
+    g.add(box(0.18, 0.45, 0.04, mat(0xffffff, 0.7), 0, 1.2, 0.12)); // inner white tee
+    g.add(box(0.12, 0.48, 0.06, shirtM, -0.14, 1.2, 0.12)); // left lapel
+    g.add(box(0.12, 0.48, 0.06, shirtM, 0.14, 1.2, 0.12)); // right lapel
+  } else if (style === 3) {
+    // Shirt collar
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.03, 6, 12), shirtM);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.set(0, 1.44, 0.02);
+    g.add(collar);
+  }
+
+  // Backpack on some pedestrians
+  if (seed % 3 === 0) {
+    const bpMat = mat(0x2c3e50, 0.75);
+    g.add(box(0.3, 0.36, 0.14, bpMat, 0, 1.18, -0.18));
+    // Straps
+    g.add(box(0.06, 0.44, 0.04, bpMat, -0.12, 1.2, 0.12));
+    g.add(box(0.06, 0.44, 0.04, bpMat, 0.12, 1.2, 0.12));
+  }
+
+  // 3. Arms (Pivot at shoulder)
   const armL = new THREE.Group();
   const armR = new THREE.Group();
   for (const side of [-1, 1]) {
     const arm = side < 0 ? armL : armR;
-    arm.position.set(side * 0.28 * s, 1.39, 0);
-    arm.add(cyl(0.055, 0.06, 0.48, shirtM, 0, -0.24, 0, 8));
-    arm.add(cyl(0.05, 0.05, 0.12, skinM, 0, -0.54, 0.02, 8));
-    arm.rotation.z = side * 0.12;
+    arm.position.set(side * 0.28 * s, 1.4, 0);
+
+    // Shoulder & Upper Sleeve
+    arm.add(cyl(0.07, 0.065, 0.26, shirtM, 0, -0.13, 0, 10));
+    // Forearm / Skin
+    arm.add(cyl(0.06, 0.055, 0.26, skinM, 0, -0.37, 0.02, 10));
+    // Hand
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), skinM);
+    hand.position.set(0, -0.52, 0.04);
+    hand.scale.set(1, 1.2, 0.9);
+    arm.add(hand);
+    // Thumb
+    arm.add(box(0.03, 0.04, 0.03, skinM, side * 0.04, -0.5, 0.06));
+
+    arm.rotation.z = side * 0.08;
     g.add(arm);
   }
   g.userData.legL = legL;
   g.userData.legR = legR;
   g.userData.armL = armL;
   g.userData.armR = armR;
-  // neck + head
-  g.add(cyl(0.08, 0.09, 0.12, skinM, 0, 1.55, 0, 8));
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 14, 12), skinM);
-  head.position.y = 1.78;
+
+  // 4. Neck & Head
+  g.add(cyl(0.08, 0.09, 0.14, skinM, 0, 1.51, 0, 10));
+
+  // Head base
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 16, 14), skinM);
+  head.position.set(0, 1.74, 0);
+  head.scale.set(0.95, 1.05, 0.95);
   head.castShadow = true;
   g.add(head);
-  // hair
-  const hairMesh = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), hairM);
-  hairMesh.position.set(0, 1.82, -0.02);
-  g.add(hairMesh);
-  // simple face dots
-  const eyeM = mat(0x1a1a1a, 0.5);
-  g.add(box(0.03, 0.03, 0.02, eyeM, -0.06, 1.8, 0.16, false, false));
-  g.add(box(0.03, 0.03, 0.02, eyeM, 0.06, 1.8, 0.16, false, false));
 
-  // shadow
+  // Ears
+  for (const side of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), skinM);
+    ear.position.set(side * 0.18, 1.74, 0);
+    ear.scale.set(0.5, 1, 0.8);
+    g.add(ear);
+  }
+
+  // Nose
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), skinM);
+  nose.position.set(0, 1.72, 0.18);
+  nose.scale.set(0.9, 0.8, 1.2);
+  g.add(nose);
+
+  // Stylized Expressive Eyes (Sclera + Pupil + Brow)
+  for (const side of [-1, 1]) {
+    // Sclera (white)
+    const eyeW = new THREE.Mesh(new THREE.PlaneGeometry(0.045, 0.05), mat(0xffffff, 0.5));
+    eyeW.position.set(side * 0.065, 1.76, 0.185);
+    g.add(eyeW);
+    // Pupil (black)
+    const eyeP = new THREE.Mesh(new THREE.PlaneGeometry(0.025, 0.03), darkM);
+    eyeP.position.set(side * 0.065, 1.76, 0.188);
+    g.add(eyeP);
+    // Eyebrow
+    const brow = new THREE.Mesh(new THREE.PlaneGeometry(0.05, 0.015), hairM);
+    brow.position.set(side * 0.065, 1.81, 0.186);
+    brow.rotation.z = side * -0.08;
+    g.add(brow);
+  }
+
+  // Friendly Smile Line
+  const smile = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.018), mat(0xb71c1c, 0.7));
+  smile.position.set(0, 1.66, 0.185);
+  g.add(smile);
+
+  // 5. Stylized 3D Hairstyles & Headwear
+  if (style === 0) {
+    // Trendy side-part / quiff with volume
+    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.205, 14, 10), hairM);
+    hairCap.position.set(0, 1.78, -0.02);
+    hairCap.scale.set(1.0, 1.05, 1.05);
+    g.add(hairCap);
+    const quiff = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.18), hairM);
+    quiff.position.set(0.04, 1.9, 0.06);
+    quiff.rotation.z = -0.15;
+    g.add(quiff);
+  } else if (style === 1) {
+    // Streetwear Beanie
+    const beanieM = mat(shirt, 0.8);
+    const beanie = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 12), beanieM);
+    beanie.position.set(0, 1.8, -0.02);
+    beanie.scale.set(1.02, 1.2, 1.05);
+    g.add(beanie);
+    const fold = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.035, 6, 16), beanieM);
+    fold.rotation.x = Math.PI / 2;
+    fold.position.set(0, 1.78, 0);
+    g.add(fold);
+  } else if (style === 2) {
+    // Modern Baseball Cap
+    const capM = mat(shirt, 0.7);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.205, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), capM);
+    dome.position.set(0, 1.78, 0);
+    g.add(dome);
+    // Bill
+    const bill = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.025, 0.16), capM);
+    bill.position.set(0, 1.78, 0.18);
+    bill.rotation.x = -0.1;
+    g.add(bill);
+  } else if (style === 3) {
+    // Long hair / Ponytail
+    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.205, 14, 10), hairM);
+    hairCap.position.set(0, 1.78, -0.02);
+    g.add(hairCap);
+    // Ponytail at back
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.35, 8), hairM);
+    tail.position.set(0, 1.62, -0.22);
+    tail.rotation.x = -0.4;
+    g.add(tail);
+  } else {
+    // Curly volume / Afro
+    const afro = new THREE.Mesh(new THREE.SphereGeometry(0.23, 12, 10), hairM);
+    afro.position.set(0, 1.82, -0.01);
+    afro.scale.set(1.12, 1.1, 1.12);
+    g.add(afro);
+  }
+
+  // 6. Contact Shadow
   const sh = new THREE.Mesh(
-    new THREE.CircleGeometry(0.28, 12),
-    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.2 }),
+    new THREE.CircleGeometry(0.32, 14),
+    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25 }),
   );
   sh.rotation.x = -Math.PI / 2;
   sh.position.y = 0.02;
@@ -2351,41 +4233,56 @@ function buildFootballField(g: THREE.Group) {
   addStand(-1);
 }
 
-// snapshot of every moving vehicle (for following + intersection checks)
+// Zero-allocation persistent vehicle buffer (eliminates GC pauses & frame drops)
+const VEH_POOL: Veh[] = [];
 function buildVehicles(anim: CityAnim): Veh[] {
-  const list: Veh[] = [];
+  let idx = 0;
   for (const c of anim.cars) {
-    list.push({
-      ref: c,
-      axis: c.axis,
-      dir: c.dir,
-      x: c.root.position.x,
-      z: c.root.position.z,
-      lat: c.axis === "z" ? c.root.position.x : c.root.position.z,
-    });
+    if (idx < VEH_POOL.length) {
+      const v = VEH_POOL[idx];
+      v.ref = c; v.axis = c.axis; v.dir = c.dir;
+      v.x = c.root.position.x; v.z = c.root.position.z;
+      v.lat = c.axis === "z" ? c.root.position.x : c.root.position.z;
+    } else {
+      VEH_POOL.push({
+        ref: c, axis: c.axis, dir: c.dir,
+        x: c.root.position.x, z: c.root.position.z,
+        lat: c.axis === "z" ? c.root.position.x : c.root.position.z,
+      });
+    }
+    idx++;
   }
   for (const p of anim.parkers) {
     if (p.state === "parked") continue;
-    list.push({
-      ref: p,
-      axis: p.axis,
-      dir: p.dir,
-      x: p.root.position.x,
-      z: p.root.position.z,
-      lat: p.axis === "z" ? p.root.position.x : p.root.position.z,
-    });
+    if (idx < VEH_POOL.length) {
+      const v = VEH_POOL[idx];
+      v.ref = p; v.axis = p.axis; v.dir = p.dir;
+      v.x = p.root.position.x; v.z = p.root.position.z;
+      v.lat = p.axis === "z" ? p.root.position.x : p.root.position.z;
+    } else {
+      VEH_POOL.push({
+        ref: p, axis: p.axis, dir: p.dir,
+        x: p.root.position.x, z: p.root.position.z,
+        lat: p.axis === "z" ? p.root.position.x : p.root.position.z,
+      });
+    }
+    idx++;
   }
   if (anim.bus) {
-    list.push({
-      ref: anim.bus,
-      axis: "x",
-      dir: anim.bus.dir,
-      x: anim.bus.along,
-      z: anim.bus.lane,
-      lat: anim.bus.lane,
-    });
+    if (idx < VEH_POOL.length) {
+      const v = VEH_POOL[idx];
+      v.ref = anim.bus; v.axis = "x"; v.dir = anim.bus.dir;
+      v.x = anim.bus.along; v.z = anim.bus.lane; v.lat = anim.bus.lane;
+    } else {
+      VEH_POOL.push({
+        ref: anim.bus, axis: "x", dir: anim.bus.dir,
+        x: anim.bus.along, z: anim.bus.lane, lat: anim.bus.lane,
+      });
+    }
+    idx++;
   }
-  return list;
+  VEH_POOL.length = idx;
+  return VEH_POOL;
 }
 
 // keeps a safe gap to the vehicle ahead in the same lane (no rear-end overlap)
@@ -2503,6 +4400,44 @@ function buildTrafficLights(g: THREE.Group, anim: CityAnim) {
     g.add(grp);
     anim.sig.heads.push(head);
   }
+
+  // ── Zebra Crosswalks (Yaya Geçitleri) at Traffic Light Intersection (X=-14, Z=14) ──
+  const zebraMat = mat(0xffffff, 0.6);
+  zebraMat.emissive = new THREE.Color(0x333333);
+  zebraMat.emissiveIntensity = 0.08;
+  const stopLineMat = mat(0xffffff, 0.7);
+
+  // 1. North Approach (Crossing NS road at Z = 7.6, between X = -17.2 and X = -10.8)
+  for (let i = 0; i < 7; i++) {
+    const zx = -16.8 + i * 1.0;
+    g.add(planeY(0.5, 2.2, zebraMat, zx, 0.025, 7.6));
+  }
+  // Stop line for cars coming from north
+  g.add(planeY(7.2, 0.28, stopLineMat, -14.0, 0.025, 6.0));
+
+  // 2. South Approach (Crossing NS road at Z = 20.4, between X = -17.2 and X = -10.8)
+  for (let i = 0; i < 7; i++) {
+    const zx = -16.8 + i * 1.0;
+    g.add(planeY(0.5, 2.2, zebraMat, zx, 0.025, 20.4));
+  }
+  // Stop line for cars coming from south
+  g.add(planeY(7.2, 0.28, stopLineMat, -14.0, 0.025, 22.0));
+
+  // 3. East Approach (Crossing EW road at X = -7.4, between Z = 11.2 and Z = 16.8)
+  for (let i = 0; i < 6; i++) {
+    const zz = 11.5 + i * 1.0;
+    g.add(planeY(2.2, 0.5, zebraMat, -7.4, 0.025, zz));
+  }
+  // Stop line for cars coming from east
+  g.add(planeY(0.28, 6.4, stopLineMat, -5.8, 0.025, 14.0));
+
+  // 4. West Approach (Crossing EW road at X = -20.6, between Z = 11.2 and Z = 16.8)
+  for (let i = 0; i < 6; i++) {
+    const zz = 11.5 + i * 1.0;
+    g.add(planeY(2.2, 0.5, zebraMat, -20.6, 0.025, zz));
+  }
+  // Stop line for cars coming from west
+  g.add(planeY(0.28, 6.4, stopLineMat, -22.2, 0.025, 14.0));
 }
 
 function updateSignal(anim: CityAnim, dt: number) {
@@ -2796,5 +4731,50 @@ export function updateCity(anim: CityAnim, dt: number, t: number) {
       u.armR.rotation.x = sw * 0.8;
     }
     p.root.position.y = moving ? Math.abs(Math.sin(p.gait)) * 0.045 : 0;
+  }
+
+  // Galloping / running horses in the farm
+  if (anim.horses && anim.horses.length) {
+    for (const h of anim.horses) {
+      const target = h.path[h.idx];
+      const pos = h.root.position;
+      const dx = target.x - pos.x;
+      const dz = target.z - pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 2.5) {
+        h.idx = (h.idx + 1) % h.path.length;
+      }
+      const dirX = dx / (dist || 1);
+      const dirZ = dz / (dist || 1);
+      pos.x += dirX * h.speed * dt;
+      pos.z += dirZ * h.speed * dt;
+
+      // Smooth heading rotation
+      const targetRot = Math.atan2(dirX, dirZ) - Math.PI / 2;
+      let dRot = targetRot - h.root.rotation.y;
+      while (dRot > Math.PI) dRot -= Math.PI * 2;
+      while (dRot < -Math.PI) dRot += Math.PI * 2;
+      h.root.rotation.y += dRot * Math.min(1, dt * 4);
+
+      // Gallop stride animation
+      h.gait += dt * (h.speed * 2.2);
+      const strideF = Math.sin(h.gait) * 0.65;
+      const strideB = Math.sin(h.gait + 1.2) * 0.65;
+      const u = h.root.userData as {
+        legFL?: THREE.Group;
+        legFR?: THREE.Group;
+        legBL?: THREE.Group;
+        legBR?: THREE.Group;
+        head?: THREE.Group;
+        tail?: THREE.Group;
+      };
+      if (u.legFL) u.legFL.rotation.z = strideF;
+      if (u.legFR) u.legFR.rotation.z = -strideF * 0.85;
+      if (u.legBL) u.legBL.rotation.z = strideB;
+      if (u.legBR) u.legBR.rotation.z = -strideB * 0.85;
+      if (u.tail) u.tail.rotation.y = Math.sin(h.gait * 0.7) * 0.25;
+      if (u.head) u.head.rotation.z = Math.sin(h.gait * 1.4) * 0.12;
+      pos.y = Math.abs(Math.sin(h.gait)) * 0.16;
+    }
   }
 }

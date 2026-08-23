@@ -7,7 +7,15 @@ import {
   getActive,
   moodOf,
   upgradeCost,
+  type FuelType,
+  FUEL_PRICES,
+  FUEL_NAMES,
+  FUEL_COLORS,
+  startFillingPump,
+  completeFillingPump,
+  moodOfGasCar,
 } from "./state";
+import type { UserAccount } from "./auth";
 
 export function $(id: string): HTMLElement {
   const el = document.getElementById(id);
@@ -50,12 +58,24 @@ function pill(id: IngId): HTMLElement {
   return el;
 }
 
-export function renderHUD(s: GameState) {
+export function renderHUD(s: GameState, currentUser?: UserAccount | null) {
   $("hud-day").textContent = String(s.day);
   $("hud-clock").textContent = formatClock(s.hour, s.minute);
   $("hud-money").textContent = formatMoney(s.money);
   $("hud-rep").textContent = s.rep.toFixed(1);
   $("hud-quest").textContent = `${s.servedToday}/${s.questTarget}`;
+
+  // Update user badge in HUD
+  const userEl = document.getElementById("hud-user-name");
+  if (userEl) {
+    userEl.textContent = currentUser ? currentUser.displayName : "@misafir";
+  }
+
+  // Update admin button
+  const adminBtn = document.getElementById("btn-admin");
+  if (adminBtn) {
+    adminBtn.style.display = currentUser?.role === "admin" ? "inline-block" : "none";
+  }
 
   const openBtn = $("btn-open") as HTMLButtonElement;
   openBtn.textContent = s.open ? "Açık" : "Kapalı";
@@ -76,7 +96,7 @@ export function renderHUD(s: GameState) {
 
 export function renderService(s: GameState) {
   const panel = $("service-panel");
-  if (panel.dataset.hidden === "1") {
+  if (s.activeBusinessId !== "hamburger" || panel.dataset.hidden === "1") {
     panel.classList.remove("show");
     return;
   }
@@ -130,6 +150,7 @@ export function renderService(s: GameState) {
 export function renderQueue(s: GameState, onPick: (id: number) => void) {
   const q = $("queue");
   q.innerHTML = "";
+  if (s.activeBusinessId !== "hamburger") return;
   const list = s.customers.filter((c) => !c.leaving);
   for (const c of list) {
     const card = document.createElement("div");
@@ -203,11 +224,144 @@ export function renderOfficeModal(s: GameState) {
     <div class="stat-row"><span>Servis</span><span class="num">${s.servedToday}/${s.questTarget}</span></div>
     <div class="stat-row"><span>Hata / kaçan</span><span class="num">${s.wrongToday}</span></div>
     <div class="stat-row"><span>Kombo</span><span class="num">x${s.combo} (en iyi x${s.bestCombo})</span></div>
+    </div>
     <div class="ofsec">Yükseltmeler</div>
     ${UPGRADES.map((u) => {
       const lvl = s.upgrades[u.id] ?? 0;
       return `<div class="stat-row"><span>${u.icon} ${u.name}</span><span class="num">Sv ${lvl}</span></div>`;
     }).join("")}
+  `;
+}
+
+export function renderProfileModal(s: GameState, user: UserAccount | null) {
+  const body = $("profile-body");
+  if (!body) return;
+  const username = user?.displayName || "@misafir";
+  const role = user?.role === "admin" ? "👑 Süper Yönetici" : "🍔 İşletmeci";
+  const date = user?.createdAt || "Bugün";
+
+  const ownedBiz = s.businesses.filter((b) => b.owned);
+  const totalPassive = ownedBiz
+    .filter((b) => b.id !== s.activeBusinessId)
+    .reduce((acc, b) => acc + b.passiveIncomeRate, 0);
+
+  body.innerHTML = `
+    <div class="profile-card-top">
+      <div class="profile-avatar">${username.replace("@", "").slice(0, 2).toUpperCase() || "𝕏"}</div>
+      <div>
+        <div class="profile-handle">${username}</div>
+        <span class="profile-role-badge">${role}</span>
+        <div style="font-size:11px;color:#888;margin-top:2px;">Kayıt: ${date}</div>
+      </div>
+    </div>
+
+    <div class="profile-stats-grid">
+      <div class="profile-stat-box">
+        <div class="profile-stat-val">${formatMoney(s.money)} ₺</div>
+        <div class="profile-stat-lbl">Kasadaki Bakiye</div>
+      </div>
+      <div class="profile-stat-box">
+        <div class="profile-stat-val">⭐ ${s.rep.toFixed(1)} / 5</div>
+        <div class="profile-stat-lbl">İtibar Puanı</div>
+      </div>
+      <div class="profile-stat-box">
+        <div class="profile-stat-val">${formatMoney(s.totalRevenue)} ₺</div>
+        <div class="profile-stat-lbl">Toplam Hasılat</div>
+      </div>
+      <div class="profile-stat-box">
+        <div class="profile-stat-val" style="color:#29b6f6;">+${totalPassive} ₺/sn</div>
+        <div class="profile-stat-lbl">Pasif Gelir Akışı</div>
+      </div>
+    </div>
+
+    <div class="ofsec">Sahip Olunan İşletmeler (${ownedBiz.length})</div>
+    <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:14px;">
+      ${ownedBiz
+        .map((b) => {
+          const isActive = b.id === s.activeBusinessId;
+          return `
+            <div style="display:flex;justify-content:space-between;align-items:center;background:rgba(255,255,255,0.04);padding:8px 10px;border-radius:8px;font-size:12px;">
+              <span>${b.name} <strong style="color:#ffb74d;">(Sv ${b.level})</strong></span>
+              <span style="font-size:10px;padding:2px 6px;border-radius:6px;background:${isActive ? "#2e7d32" : "#0288d1"};color:#fff;font-weight:700;">
+                ${isActive ? "🟢 Aktif" : `⚡ +${b.passiveIncomeRate}₺/sn`}
+              </span>
+            </div>
+          `;
+        })
+        .join("")}
+    </div>
+
+    <div class="mfoot" style="padding:0;margin-top:10px;">
+      <button class="btn bad flex-btn" id="btn-profile-logout" type="button">🚪 Çıkış Yap</button>
+    </div>
+  `;
+}
+
+export function renderAdminModal(_s: GameState, users: UserAccount[]) {
+  const body = $("admin-body");
+  if (!body) return;
+
+  const totalUsers = users.length;
+  const bannedCount = users.filter((u) => u.banned).length;
+
+  body.innerHTML = `
+    <div style="display:flex;gap:10px;margin-bottom:12px;">
+      <div class="profile-stat-box" style="flex:1;">
+        <div class="profile-stat-val">${totalUsers}</div>
+        <div class="profile-stat-lbl">Toplam Oyuncu</div>
+      </div>
+      <div class="profile-stat-box" style="flex:1;">
+        <div class="profile-stat-val" style="color:#e53935;">${bannedCount}</div>
+        <div class="profile-stat-lbl">Banlı Oyuncu</div>
+      </div>
+    </div>
+
+    <div class="admin-table-wrap">
+      <table class="admin-table">
+        <thead>
+          <tr>
+            <th>Kullanıcı Adı</th>
+            <th>Rol</th>
+            <th>Durum</th>
+            <th>Kayıt</th>
+            <th style="text-align:right;">Aksiyonlar</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${users
+            .map((u) => {
+              const isGodoman = u.username === "godoman";
+              return `
+                <tr>
+                  <td><strong>${u.displayName}</strong></td>
+                  <td>${u.role === "admin" ? "👑 Admin" : "Oyuncu"}</td>
+                  <td>
+                    <span class="admin-status-pill ${u.banned ? "status-banned" : "status-active"}">
+                      ${u.banned ? "🚫 Banlı" : "✅ Aktif"}
+                    </span>
+                  </td>
+                  <td>${u.createdAt}</td>
+                  <td style="text-align:right;">
+                    ${
+                      isGodoman
+                        ? `<span style="font-size:11px;color:#888;">Süper Admin</span>`
+                        : `
+                          <button class="btn ${u.banned ? "good" : "danger"} btn-admin-ban" data-user="${u.username}" style="padding:4px 8px;font-size:11px;" type="button">
+                            ${u.banned ? "Banı Kaldır" : "Banla"}
+                          </button>
+                          <button class="btn primary btn-admin-grant" data-user="${u.username}" style="padding:4px 8px;font-size:11px;" type="button" title="Kullanıcıya +10.000 ₺ ver">
+                            +10k ₺
+                          </button>
+                        `
+                    }
+                  </td>
+                </tr>
+              `;
+            })
+            .join("")}
+        </tbody>
+      </table>
+    </div>
   `;
 }
 
@@ -327,7 +481,65 @@ export type UIHandlers = {
   onBuyUpgrade: (id: string) => void;
   onNextDay: () => void;
   onPickCustomer: (id: number) => void;
+  onBuyBiz?: (id: string) => void;
+  onUpgradeBiz?: (id: string) => void;
+  onActivateBiz?: (id: string) => void;
+  onLogin?: (u: string, p: string) => void;
+  onRegister?: (u: string, p: string) => void;
+  onLogout?: () => void;
+  onAdminBan?: (username: string) => void;
+  onAdminGrant?: (username: string, amount: number) => void;
 };
+
+export function renderPortfolioModal(s: GameState) {
+  const body = $("portfolio-body");
+  if (!body) return;
+  body.innerHTML = "";
+
+  const grid = document.createElement("div");
+  grid.className = "portfolio-grid";
+
+  for (const b of s.businesses) {
+    const isActive = s.activeBusinessId === b.id;
+    const card = document.createElement("div");
+    card.className = `portfolio-card ${isActive ? "active-biz" : ""} ${!b.owned ? "locked" : ""}`;
+
+    const statusBadge = !b.owned
+      ? `<span class="portfolio-badge badge-locked">Satılık</span>`
+      : isActive
+      ? `<span class="portfolio-badge badge-active">🟢 Aktif (Manuel)</span>`
+      : `<span class="portfolio-badge badge-passive">⚡ Pasif (Otomatik)</span>`;
+
+    card.innerHTML = `
+      <div class="portfolio-card-head">
+        <div class="portfolio-title">${b.name}</div>
+        ${statusBadge}
+      </div>
+      <div class="portfolio-info">
+        <span>Seviye: <strong>${b.level}</strong></span>
+        <span>Pasif Gelir: <strong>+${b.passiveIncomeRate} ₺/sn</strong></span>
+      </div>
+      <div class="portfolio-actions">
+        ${
+          !b.owned
+            ? `<button class="btn good flex-btn btn-buy-biz" data-biz="${b.id}" ${s.money < b.cost ? "disabled" : ""}>
+                Satın Al (${formatMoney(b.cost)} ₺)
+               </button>`
+            : `
+              <button class="btn ${isActive ? "good" : "primary"} flex-btn btn-activate-biz" data-biz="${b.id}" ${isActive ? "disabled" : ""}>
+                ${isActive ? "✓ Yönetiliyor" : "🎮 Aktif Yönet"}
+              </button>
+              <button class="btn warn flex-btn btn-upgrade-biz" data-biz="${b.id}" ${s.money < b.upgradeCost ? "disabled" : ""}>
+                ⬆ Yükselt (${formatMoney(b.upgradeCost)} ₺)
+              </button>
+            `
+        }
+      </div>
+    `;
+    grid.appendChild(card);
+  }
+  body.appendChild(grid);
+}
 
 function bindServicePanelDrag() {
   const panel = $("service-panel");
@@ -380,14 +592,107 @@ function bindServicePanelDrag() {
   handle.addEventListener("pointercancel", onUp);
 }
 
+function bindGasPanelDrag() {
+  const panel = $("gas-panel");
+  const handle = $("gas-drag");
+  if (!panel || !handle) return;
+  let dragging = false;
+  let ox = 0;
+  let oy = 0;
+
+  const onDown = (e: PointerEvent) => {
+    if ((e.target as HTMLElement).closest("button")) return;
+    dragging = true;
+    panel.classList.add("dragging");
+    handle.setPointerCapture(e.pointerId);
+    const rect = panel.getBoundingClientRect();
+    if (!panel.classList.contains("dragged")) {
+      panel.classList.add("dragged");
+      panel.style.left = `${rect.left}px`;
+      panel.style.top = `${rect.top}px`;
+    }
+    ox = e.clientX - rect.left;
+    oy = e.clientY - rect.top;
+  };
+
+  const onMove = (e: PointerEvent) => {
+    if (!dragging) return;
+    const w = panel.offsetWidth;
+    const h = panel.offsetHeight;
+    let x = e.clientX - ox;
+    let y = e.clientY - oy;
+    x = Math.max(8, Math.min(window.innerWidth - w - 8, x));
+    y = Math.max(8, Math.min(window.innerHeight - h - 8, y));
+    panel.style.left = `${x}px`;
+    panel.style.top = `${y}px`;
+  };
+
+  const onUp = (e: PointerEvent) => {
+    if (!dragging) return;
+    dragging = false;
+    panel.classList.remove("dragging");
+    try {
+      handle.releasePointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  handle.addEventListener("pointerdown", onDown);
+  handle.addEventListener("pointermove", onMove);
+  handle.addEventListener("pointerup", onUp);
+  handle.addEventListener("pointercancel", onUp);
+}
+
 export function bindUI(h: UIHandlers) {
   bindModalClosers();
   bindServicePanelDrag();
+  bindGasPanelDrag();
 
-  $("btn-start").addEventListener("click", () => {
+  // Auth Tabs
+  let authMode: "register" | "login" = "register";
+  const tabReg = $("tab-btn-register");
+  const tabLog = $("tab-btn-login");
+  const submitBtn = $("btn-auth-submit");
+
+  tabReg?.addEventListener("click", () => {
+    authMode = "register";
+    tabReg.classList.add("active");
+    tabLog?.classList.remove("active");
+    if (submitBtn) submitBtn.textContent = "𝕏 Kayıt Ol & Başla";
+    const errEl = $("auth-error");
+    if (errEl) errEl.style.display = "none";
+  });
+
+  tabLog?.addEventListener("click", () => {
+    authMode = "login";
+    tabLog.classList.add("active");
+    tabReg?.classList.remove("active");
+    if (submitBtn) submitBtn.textContent = "𝕏 Giriş Yap & Oyna";
+    const errEl = $("auth-error");
+    if (errEl) errEl.style.display = "none";
+  });
+
+  $("auth-form")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const uInput = $("auth-username") as HTMLInputElement;
+    const pInput = $("auth-password") as HTMLInputElement;
+    const u = uInput.value.trim();
+    const p = pInput.value;
+    if (authMode === "register" && h.onRegister) {
+      h.onRegister(u, p);
+    } else if (authMode === "login" && h.onLogin) {
+      h.onLogin(u, p);
+    }
+  });
+
+  $("btn-guest-play")?.addEventListener("click", () => {
     closeModal("modal-menu");
     h.onStart();
   });
+
+  $("hud-profile-chip")?.addEventListener("click", () => openModal("modal-profile"));
+  $("btn-admin")?.addEventListener("click", () => openModal("modal-admin"));
 
   $("btn-serve").addEventListener("click", () => h.onServe());
   $("btn-trash").addEventListener("click", () => h.onTrash());
@@ -397,6 +702,8 @@ export function bindUI(h: UIHandlers) {
   $("btn-order").addEventListener("click", () => openModal("modal-order"));
   $("btn-shop").addEventListener("click", () => openModal("modal-shop"));
   $("btn-office").addEventListener("click", () => openModal("modal-office"));
+  $("btn-portfolio")?.addEventListener("click", () => openModal("modal-portfolio"));
+
   $("btn-nextday").addEventListener("click", () => {
     closeModal("modal-dayend");
     h.onNextDay();
@@ -416,19 +723,194 @@ export function bindUI(h: UIHandlers) {
     const t = (e.target as HTMLElement).closest("[data-up]") as HTMLElement | null;
     if (t?.dataset.up) h.onBuyUpgrade(t.dataset.up);
   });
+
+  $("portfolio-body")?.addEventListener("click", (e) => {
+    const target = e.target as HTMLElement;
+    const buyBtn = target.closest(".btn-buy-biz") as HTMLElement | null;
+    if (buyBtn?.dataset.biz && h.onBuyBiz) {
+      h.onBuyBiz(buyBtn.dataset.biz);
+      return;
+    }
+    const upgradeBtn = target.closest(".btn-upgrade-biz") as HTMLElement | null;
+    if (upgradeBtn?.dataset.biz && h.onUpgradeBiz) {
+      h.onUpgradeBiz(upgradeBtn.dataset.biz);
+      return;
+    }
+    const actBtn = target.closest(".btn-activate-biz") as HTMLElement | null;
+    if (actBtn?.dataset.biz && h.onActivateBiz) {
+      h.onActivateBiz(actBtn.dataset.biz);
+      return;
+    }
+  });
+
+  $("profile-body")?.addEventListener("click", (e) => {
+    const target = e.target as HTMLElement;
+    const logoutBtn = target.closest("#btn-profile-logout");
+    if (logoutBtn && h.onLogout) {
+      h.onLogout();
+    }
+  });
+
+  $("admin-body")?.addEventListener("click", (e) => {
+    const target = e.target as HTMLElement;
+    const banBtn = target.closest(".btn-admin-ban") as HTMLElement | null;
+    if (banBtn?.dataset.user && h.onAdminBan) {
+      h.onAdminBan(banBtn.dataset.user);
+      return;
+    }
+    const grantBtn = target.closest(".btn-admin-grant") as HTMLElement | null;
+    if (grantBtn?.dataset.user && h.onAdminGrant) {
+      h.onAdminGrant(grantBtn.dataset.user, 10000);
+      return;
+    }
+  });
 }
 
-export function refreshModals(s: GameState) {
+export function refreshModals(s: GameState, currentUser?: UserAccount | null, allUsers?: UserAccount[]) {
   if ($("modal-order").classList.contains("show")) renderOrderModal(s);
   if ($("modal-shop").classList.contains("show")) renderShopModal(s);
   if ($("modal-office").classList.contains("show")) renderOfficeModal(s);
+  if ($("modal-portfolio")?.classList.contains("show")) renderPortfolioModal(s);
+  if ($("modal-profile")?.classList.contains("show")) renderProfileModal(s, currentUser ?? null);
+  if ($("modal-admin")?.classList.contains("show") && allUsers) renderAdminModal(s, allUsers);
 }
 
-export function paintAll(s: GameState, onPick: (id: number) => void) {
-  renderHUD(s);
+export function paintAll(s: GameState, onPick: (id: number) => void, currentUser?: UserAccount | null, allUsers?: UserAccount[]) {
+  renderHUD(s, currentUser);
   renderService(s);
   renderQueue(s, onPick);
-  refreshModals(s);
+  renderGasPanel(s);
+  refreshModals(s, currentUser, allUsers);
+}
+
+let selectedFuelType: FuelType | null = null;
+
+export function renderGasPanel(s: GameState) {
+  const gs = s.gasStation;
+  const panel = $("gas-panel");
+  if (s.activeBusinessId !== "gas_station" || gs.activePumpId === null) {
+    panel.style.display = "none";
+    return;
+  }
+  panel.style.display = "block";
+  const pump = gs.pumps[gs.activePumpId];
+  $("gas-title").textContent = `POMPA #${pump.id + 1}`;
+
+  const demandFuel = $("gas-demand-fuel");
+  const demandLitres = $("gas-demand-litres");
+  const patienceBar = $("gas-patience");
+  const moodIcon = $("gas-mood");
+  const startBtn = $("btn-gas-start") as HTMLButtonElement;
+
+  if (pump.car) {
+    demandFuel.textContent = FUEL_NAMES[pump.car.wantedFuel];
+    demandLitres.textContent = `${pump.car.wantedLitres} L`;
+    patienceBar.style.width = `${(pump.car.patience / pump.car.maxPatience) * 100}%`;
+    moodIcon.textContent = moodOfGasCar(pump.car) === "happy" ? "😊" : moodOfGasCar(pump.car) === "ok" ? "😐" : "😡";
+
+    // Set prices and litres on the UI counter
+    $("pump-litres").textContent = pump.filledLitres.toFixed(2);
+    const fuelType = pump.fuelType || selectedFuelType;
+    if (fuelType) {
+      const pricePerL = FUEL_PRICES[fuelType];
+      $("pump-rate").textContent = pricePerL.toFixed(2);
+      $("pump-price").textContent = (pump.filledLitres * pricePerL).toFixed(2);
+    } else {
+      $("pump-rate").textContent = "0.00";
+      $("pump-price").textContent = "0.00";
+    }
+
+    // Highlight selected fuel button in fuel grid
+    const buttons = document.querySelectorAll("#gas-fuel-grid [data-fuel]");
+    buttons.forEach((btn) => {
+      const fuel = (btn as HTMLElement).dataset.fuel as FuelType;
+      const isActive = fuelType === fuel;
+      (btn as HTMLElement).style.background = isActive ? FUEL_COLORS[fuel] : "";
+      (btn as HTMLElement).style.color = isActive ? "#fff" : "";
+    });
+
+    if (pump.carState === "waiting") {
+      startBtn.disabled = !selectedFuelType;
+      startBtn.textContent = "DOLDURMAYA BAŞLA";
+      startBtn.className = "btn good";
+      // Allow choosing fuel
+      (document.getElementById("gas-fuel-grid") as HTMLElement).style.pointerEvents = "auto";
+    } else if (pump.carState === "filling") {
+      startBtn.disabled = true;
+      startBtn.textContent = "DOLDURULUYOR...";
+      startBtn.className = "btn warn";
+      (document.getElementById("gas-fuel-grid") as HTMLElement).style.pointerEvents = "none";
+    } else if (pump.carState === "done") {
+      startBtn.disabled = false;
+      startBtn.textContent = "ÖDEME AL";
+      startBtn.className = "btn good big";
+      (document.getElementById("gas-fuel-grid") as HTMLElement).style.pointerEvents = "none";
+    } else {
+      startBtn.disabled = true;
+      startBtn.textContent = "...";
+      startBtn.className = "btn";
+      (document.getElementById("gas-fuel-grid") as HTMLElement).style.pointerEvents = "none";
+    }
+  } else {
+    demandFuel.textContent = "—";
+    demandLitres.textContent = "—";
+    patienceBar.style.width = "0%";
+    moodIcon.textContent = "—";
+    $("pump-litres").textContent = "00.00";
+    $("pump-rate").textContent = "0.00";
+    $("pump-price").textContent = "0.00";
+    startBtn.disabled = true;
+    startBtn.textContent = "Araç Bekleniyor...";
+  }
+}
+
+export function bindGasUI(s: GameState, onAction: () => void) {
+  // Fuel selection buttons click
+  $("gas-fuel-grid").addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest("[data-fuel]") as HTMLElement | null;
+    if (btn && btn.dataset.fuel) {
+      selectedFuelType = btn.dataset.fuel as FuelType;
+      onAction();
+    }
+  });
+
+  // Start / Complete Fill button click
+  $("btn-gas-start").addEventListener("click", () => {
+    const gs = s.gasStation;
+    if (gs.activePumpId === null) return;
+    const pump = gs.pumps[gs.activePumpId];
+    if (pump.carState === "waiting") {
+      if (!selectedFuelType) {
+        toast("Lütfen doldurulacak yakıtı seçin!", "bad");
+        return;
+      }
+      const err = startFillingPump(s, gs.activePumpId, selectedFuelType);
+      if (err) {
+        toast(err, "bad");
+      } else {
+        toast("Dolum başlatıldı...", "good");
+        selectedFuelType = null;
+        onAction();
+      }
+    } else if (pump.carState === "done") {
+      const res = completeFillingPump(s, gs.activePumpId);
+      if (res) {
+        if (res.isCorrect) {
+          toast(`Dolum tamamlandı! +${res.pay} ₺`, "good");
+        } else {
+          toast(`Yanlış yakıt dolduruldu! Müşteri kızgın! +${res.pay} ₺`, "bad");
+        }
+        onAction();
+      }
+    }
+  });
+
+  // Cancel / Close button click
+  $("btn-gas-cancel").addEventListener("click", () => {
+    s.gasStation.activePumpId = null;
+    selectedFuelType = null;
+    onAction();
+  });
 }
 
 export type { Customer };

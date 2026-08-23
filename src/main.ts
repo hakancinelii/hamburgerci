@@ -14,6 +14,8 @@ import {
   saveGame,
   loadGame,
   hasSave,
+  buyBusiness,
+  upgradeBusiness,
   type GameState,
 } from "./state";
 import { ShopScene } from "./scene";
@@ -21,13 +23,34 @@ import {
   bindUI,
   hideBoot,
   paintAll,
+  renderHUD,
+  renderGasPanel,
   toast,
   renderDayEnd,
   renderOrderModal,
   renderShopModal,
   renderOfficeModal,
+  renderPortfolioModal,
+  renderProfileModal,
+  renderAdminModal,
   openModal,
+  closeModal,
+  bindGasUI,
+  $,
 } from "./ui";
+import {
+  detectXHandleFromUrl,
+  getCurrentUser,
+  registerUser,
+  loginUser,
+  logoutUser,
+  getAllUsers,
+  toggleBanUser,
+  grantMoneyToUser,
+  saveUserGameData,
+  syncCloudDb,
+  type UserAccount,
+} from "./auth";
 import type { IngId } from "./data";
 import * as sfx from "./audio";
 import { Tutorial } from "./tutorial";
@@ -119,26 +142,155 @@ const state: GameState = createState();
 const scene = new ShopScene(app);
 const tutorial = new Tutorial();
 
+// Current user session & URL parameter auto-fill
+let currentUser: UserAccount | null = getCurrentUser();
+const detectedHandle = detectXHandleFromUrl();
+const uInput = document.getElementById("auth-username") as HTMLInputElement | null;
+if (uInput) {
+  if (detectedHandle) {
+    uInput.value = detectedHandle;
+  } else if (currentUser) {
+    uInput.value = currentUser.username;
+  }
+}
+
+// Restore saved game from logged in user if exists
+if (currentUser?.savedGame) {
+  try {
+    Object.assign(state, currentUser.savedGame);
+  } catch (e) {
+    console.error("Failed to restore user game state", e);
+  }
+}
+
+// Wire fuel system
+document.getElementById("btn-refuel-confirm")?.addEventListener("click", () => scene.doRefuel());
+
 scene.onCustomerClick = (id) => {
   if (state.phase !== "play") return;
+  state.gasStation.activePumpId = null; // Close pump panel
   setActive(state, id);
-  paintAll(state, pickCustomer);
+  paintAll(state, pickCustomer, currentUser, getAllUsers());
   tutorial.signal("customer-selected");
 };
 
+scene.onPumpClick = (pumpId) => {
+  if (state.phase !== "play") return;
+  
+  const gasBiz = state.businesses.find(b => b.id === "gas_station");
+  if (!gasBiz?.owned) {
+    toast("Önce bu işletmeyi satın almalısın! (Sol menüden)", "bad");
+    sfx.playError();
+    return;
+  }
+  if (state.activeBusinessId !== "gas_station") {
+    toast("Önce bu işletmeyi 'Aktif' yönetmelisin! (Sol menüden)", "bad");
+    sfx.playError();
+    return;
+  }
+
+  state.activeId = null; // Close customer panel
+  state.gasStation.activePumpId = pumpId;
+  paintAll(state, pickCustomer, currentUser, getAllUsers());
+};
+
 function pickCustomer(id: number) {
+  if (state.activeBusinessId !== "hamburger") {
+    toast("Önce hamburgerciyi 'Aktif' yönetmelisin! (Sol menüden)", "bad");
+    sfx.playError();
+    return;
+  }
   setActive(state, id);
-  paintAll(state, pickCustomer);
+  paintAll(state, pickCustomer, currentUser, getAllUsers());
 }
 
 function afterAction() {
-  paintAll(state, pickCustomer);
+  if (currentUser) {
+    saveUserGameData(currentUser.username, state);
+  }
+  paintAll(state, pickCustomer, currentUser, getAllUsers());
 }
+
+// Bind Gas Station UI actions
+bindGasUI(state, afterAction);
 
 /* ── Check for saved game & update menu ── */
 const saved = hasSave();
 
 bindUI({
+  onLogin: (u, p) => {
+    const r = loginUser(u, p);
+    if (r.error) {
+      const errEl = $("auth-error");
+      errEl.textContent = r.error;
+      errEl.style.display = "block";
+      sfx.playError();
+      return;
+    }
+    currentUser = r.user;
+    closeModal("modal-menu");
+    if (currentUser?.savedGame) {
+      Object.assign(state, currentUser.savedGame);
+    }
+    startGame(state);
+    sfx.playClick();
+    toast(`Tekrar hoş geldin ${currentUser?.displayName}! 🚀`, "good");
+    afterAction();
+  },
+  onRegister: (u, p) => {
+    const r = registerUser(u, p);
+    if (r.error) {
+      const errEl = $("auth-error");
+      errEl.textContent = r.error;
+      errEl.style.display = "block";
+      sfx.playError();
+      return;
+    }
+    currentUser = r.user;
+    closeModal("modal-menu");
+    startGame(state);
+    sfx.playUpgrade();
+    confetti();
+    toast(`Hoş geldin ${currentUser?.displayName}! Dükkan açıldı 🍔`, "good");
+    afterAction();
+    setTimeout(() => tutorial.start(), 1200);
+  },
+  onLogout: () => {
+    logoutUser();
+    currentUser = null;
+    closeModal("modal-profile");
+    toast("Oturum kapatıldı.", "bad");
+    openModal("modal-menu");
+    afterAction();
+  },
+  onAdminBan: (username) => {
+    const r = toggleBanUser(username);
+    if (!r.success) {
+      toast(r.error || "Hata", "bad");
+      sfx.playError();
+    } else {
+      toast(`${username} durumu güncellendi!`, "good");
+      sfx.playClick();
+      renderAdminModal(state, getAllUsers());
+      afterAction();
+    }
+  },
+  onAdminGrant: (username, amount) => {
+    const r = grantMoneyToUser(username, amount);
+    if (!r.success) {
+      toast(r.error || "Hata", "bad");
+      sfx.playError();
+    } else {
+      if (currentUser?.username === username) {
+        state.money += amount;
+      }
+      toast(`${username} hesabına +${amount}₺ eklendi! 💰`, "good");
+      sfx.playMoney();
+      confetti();
+      renderAdminModal(state, getAllUsers());
+      afterAction();
+    }
+  },
   onStart: () => {
     startGame(state);
     sfx.playClick();
@@ -235,6 +387,60 @@ bindUI({
       afterAction();
     }
   },
+  onBuyBiz: (id) => {
+    const err = buyBusiness(state, id);
+    if (err) {
+      toast(err, "bad");
+      sfx.playError();
+    } else {
+      sfx.playUpgrade();
+      confetti();
+      const b = state.businesses.find((x) => x.id === id);
+      toast(`${b?.name ?? "İşletme"} portföyünüze eklendi! 🎉`, "good");
+      renderPortfolioModal(state);
+      afterAction();
+    }
+  },
+  onUpgradeBiz: (id) => {
+    const err = upgradeBusiness(state, id);
+    if (err) {
+      toast(err, "bad");
+      sfx.playError();
+    } else {
+      sfx.playUpgrade();
+      confetti();
+      const b = state.businesses.find((x) => x.id === id);
+      toast(`${b?.name ?? "İşletme"} Sv ${b?.level} seviyesine yükseltildi! 🚀`, "good");
+      renderPortfolioModal(state);
+      afterAction();
+    }
+  },
+  onActivateBiz: (id) => {
+    const b = state.businesses.find((x) => x.id === id);
+    if (!b || !b.owned) return;
+    state.activeBusinessId = id;
+    sfx.playClick();
+    toast(`Aktif işletme: ${b.name} olarak seçildi! 🎮`, "good");
+    renderPortfolioModal(state);
+    
+    // Kamerayı işletmeye taşı
+    if (id === "hamburger") {
+      scene.camTarget.set(0, 1.2, -0.5);
+      scene.camDist0 = 29.5;
+    } else if (id === "gas_station") {
+      const gsBuilding = Array.from(scene.cityAnim?.buildings.values() || []).find(bldg => bldg.type === "gas_station");
+      if (gsBuilding) {
+        scene.camTarget.set(gsBuilding.x, 2, gsBuilding.z);
+        scene.camDist0 = 40;
+      } else {
+        scene.camTarget.set(25, 2, -25);
+        scene.camDist0 = 40;
+      }
+    }
+    
+    closeModal("modal-portfolio");
+    afterAction();
+  },
   onNextDay: () => {
     if (state.phase === "gameover") {
       startGame(state);
@@ -259,6 +465,18 @@ document
 document
   .getElementById("btn-office")!
   .addEventListener("click", () => renderOfficeModal(state));
+document
+  .getElementById("btn-portfolio")
+  ?.addEventListener("click", () => renderPortfolioModal(state));
+document
+  .getElementById("hud-profile-chip")
+  ?.addEventListener("click", () => renderProfileModal(state, currentUser));
+document
+  .getElementById("btn-admin")
+  ?.addEventListener("click", async () => {
+    await syncCloudDb();
+    renderAdminModal(state, getAllUsers());
+  });
 
 window.addEventListener("keydown", (e) => {
   if (state.phase !== "play") return;
@@ -355,9 +573,12 @@ function frame() {
   scene.render();
 
   uiAcc += dt;
-  if (uiAcc > 0.2 && state.phase === "play") {
+  if (uiAcc > 0.25 && state.phase === "play") {
     uiAcc = 0;
-    paintAll(state, pickCustomer);
+    renderHUD(state, currentUser);
+    if (state.activeBusinessId === "gas_station" && state.gasStation.activePumpId !== null) {
+      renderGasPanel(state);
+    }
   }
 
   requestAnimationFrame(frame);
@@ -450,6 +671,12 @@ document.getElementById("bnav-football")?.addEventListener("click", () => {
   sfx.playClick();
 });
 
+document.getElementById("bnav-night")?.addEventListener("click", () => {
+  scene.toggleNight();
+  sfx.playClick();
+  toast(scene.nightMode ? "🌙 Gece Modu Açıldı! Şehir Işıkları Yandı 💡" : "☀️ Gündüz Modu Açıldı!");
+});
+
 /* ── City & Building Editor Handlers ── */
 
 const editorStatus = document.getElementById("editor-status");
@@ -500,19 +727,49 @@ document.getElementById("btn-close-editor")?.addEventListener("click", () => {
   setActiveNav("bnav-shop");
 });
 
-// D-pad movement buttons
-document.getElementById("btn-bldg-up")?.addEventListener("click", () => {
-  scene.moveSelectedBuilding(0, -2);
-});
-document.getElementById("btn-bldg-down")?.addEventListener("click", () => {
-  scene.moveSelectedBuilding(0, 2);
-});
-document.getElementById("btn-bldg-left")?.addEventListener("click", () => {
-  scene.moveSelectedBuilding(-2, 0);
-});
-document.getElementById("btn-bldg-right")?.addEventListener("click", () => {
-  scene.moveSelectedBuilding(2, 0);
-});
+// Helper for continuous button holding (D-pad press & hold)
+function setupHoldButton(btnId: string, action: () => void) {
+  const btn = document.getElementById(btnId);
+  if (!btn) return;
+  let timer: any = null;
+  let delayTimer: any = null;
+
+  const start = (e: Event) => {
+    e.preventDefault();
+    action(); // Trigger once immediately
+    
+    if (delayTimer) clearTimeout(delayTimer);
+    if (timer) clearInterval(timer);
+
+    delayTimer = setTimeout(() => {
+      timer = setInterval(() => {
+        action();
+      }, 80); // Move every 80ms while holding
+    }, 250); // Start repeating after 250ms hold
+  };
+
+  const stop = () => {
+    if (delayTimer) clearTimeout(delayTimer);
+    if (timer) clearInterval(timer);
+    delayTimer = null;
+    timer = null;
+  };
+
+  btn.addEventListener("mousedown", start);
+  btn.addEventListener("touchstart", start, { passive: false });
+  
+  btn.addEventListener("mouseup", stop);
+  btn.addEventListener("mouseleave", stop);
+  btn.addEventListener("touchend", stop);
+  btn.addEventListener("touchcancel", stop);
+}
+
+// D-pad movement buttons (Supports continuous press/hold)
+setupHoldButton("btn-bldg-up", () => scene.moveSelectedBuilding(0, -2));
+setupHoldButton("btn-bldg-down", () => scene.moveSelectedBuilding(0, 2));
+setupHoldButton("btn-bldg-left", () => scene.moveSelectedBuilding(-2, 0));
+setupHoldButton("btn-bldg-right", () => scene.moveSelectedBuilding(2, 0));
+
 document.getElementById("btn-bldg-rot")?.addEventListener("click", () => {
   scene.rotateSelectedBuilding();
 });
@@ -549,12 +806,69 @@ if (parkingSlider) {
 document.getElementById("btn-parking-add")?.addEventListener("click", () => {
   scene.addingParkingMode = true;
   scene.addingBuildingMode = false;
+  scene.addingLampMode = false;
+  scene.addingTreeMode = false;
   scene.clearBuildingSelection();
   const cap = scene.parkingCapacity;
   if (editorStatus) {
     editorStatus.innerHTML = `🅿️ <strong style="color:#1976d2;">${cap} Araçlık Otopark Ekle:</strong><br>Haritada konumu tıklayarak seçin!`;
   }
   toast(`${cap} araçlık otopark yerleştirmek için haritaya tıkla! 🅿️`);
+});
+
+// Add Street Lamp
+document.getElementById("btn-lamp-add")?.addEventListener("click", () => {
+  scene.addingLampMode = true;
+  scene.addingBuildingMode = false;
+  scene.addingParkingMode = false;
+  scene.addingTreeMode = false;
+  scene.clearBuildingSelection();
+  if (editorStatus) {
+    editorStatus.innerHTML = `💡 <strong style="color:#f57f17;">Sokak Lambası Ekle:</strong><br>Lambayı dikmek istediğin noktaya tıkla!`;
+  }
+  toast("Sokak lambası dikmek istediğin yere tıkla! 💡");
+});
+
+// Add Oak Tree
+document.getElementById("btn-tree-oak-add")?.addEventListener("click", () => {
+  scene.addingTreeMode = true;
+  scene.selectedTreeType = 0;
+  scene.addingBuildingMode = false;
+  scene.addingParkingMode = false;
+  scene.addingLampMode = false;
+  scene.clearBuildingSelection();
+  if (editorStatus) {
+    editorStatus.innerHTML = `🌳 <strong style="color:#2e7d32;">Meşe Ağacı Dik:</strong><br>Ağacı dikmek istediğin noktaya tıkla!`;
+  }
+  toast("Meşe ağacı dikmek için haritaya tıkla! 🌳");
+});
+
+// Add Pine Tree
+document.getElementById("btn-tree-pine-add")?.addEventListener("click", () => {
+  scene.addingTreeMode = true;
+  scene.selectedTreeType = 1;
+  scene.addingBuildingMode = false;
+  scene.addingParkingMode = false;
+  scene.addingLampMode = false;
+  scene.clearBuildingSelection();
+  if (editorStatus) {
+    editorStatus.innerHTML = `🌲 <strong style="color:#00695c;">Çam Ağacı Dik:</strong><br>Çam ağacını dikmek istediğin noktaya tıkla!`;
+  }
+  toast("Çam ağacı dikmek için haritaya tıkla! 🌲");
+});
+
+// Add Gas Station
+document.getElementById("btn-gas-station-add")?.addEventListener("click", () => {
+  scene.addingGasStationMode = true;
+  scene.addingBuildingMode = false;
+  scene.addingParkingMode = false;
+  scene.addingLampMode = false;
+  scene.addingTreeMode = false;
+  scene.clearBuildingSelection();
+  if (editorStatus) {
+    editorStatus.innerHTML = `⛽ <strong style="color:var(--green-dark);">Yeni Benzin İstasyonu Ekle:</strong><br>Haritada boş bir noktaya tıklayın!`;
+  }
+  toast("Benzin istasyonunu yerleştirmek için haritada boş bir yere tıkla! ⛽");
 });
 
 // Reset city layout
@@ -566,16 +880,7 @@ document.getElementById("btn-city-reset")?.addEventListener("click", () => {
 hideBoot();
 openModal("modal-menu");
 paintAll(state, pickCustomer);
-
-let lastRender = 0;
-const targetFPS = 30;
-function loop(time: number) {
-  const delta = time - lastRender;
-  if (delta >= 1000 / targetFPS) {
-    frame();
-    lastRender = time;
-  }
-requestAnimationFrame(loop);
+requestAnimationFrame(frame);
 
 /* ── PWA: masaüstü/kısayol kurulumu için service worker + install düğmesi ── */
 if ("serviceWorker" in navigator) {
@@ -602,5 +907,4 @@ installBtn?.addEventListener("click", async () => {
   deferredPrompt = null;
   if (installBtn) installBtn.style.display = "none";
 });
-}
-requestAnimationFrame(loop);
+
