@@ -103,6 +103,9 @@ export interface CityAnim {
     max: number;
     canTurn: boolean;
     turnCd: number;
+    blend: number;
+    blendFrom: number;
+    blendTo: number;
   }[];
   parkers: Parker[];
   parkingSpots: { x: number; z: number; ry: number }[];
@@ -316,41 +319,46 @@ function tryTurn(c: CityAnim["cars"][number]) {
   if (!c.canTurn || c.turnCd > 0) return;
   const TZ = 0.7;
   const TURN_CHANCE = 0.55;
-  if (c.axis === "z") {
-    const nsx = nearestOf(NS_X, c.root.position.x);
-    if (Math.abs(c.root.position.x - nsx) > 3.5) return;
-    const ewz = nearestOf(EW_Z, c.root.position.z);
-    if (Math.abs(c.root.position.z - ewz) > TZ) return;
-    if (!INTERSECTION_SET.has(nsx + "," + ewz)) return;
-    if (Math.random() > TURN_CHANCE) return;
-    const right = Math.random() < 0.5;
-    const newDir = c.dir > 0 ? (right ? 1 : -1) : right ? -1 : 1;
-    const lane = getRightLaneOffset("x", ewz, newDir);
-    c.axis = "x";
-    c.dir = newDir;
-    c.root.position.z = lane;
-    const ew = EW_ROADS.find((r) => r.z === ewz)!;
-    c.min = ew.x0 + 1.5;
-    c.max = ew.x1 - 1.5;
-    c.turnCd = 4;
-  } else {
-    const ewz = nearestOf(EW_Z, c.root.position.z);
-    if (Math.abs(c.root.position.z - ewz) > 3.5) return;
-    const nsx = nearestOf(NS_X, c.root.position.x);
-    if (Math.abs(c.root.position.x - nsx) > TZ) return;
-    if (!INTERSECTION_SET.has(nsx + "," + ewz)) return;
-    if (Math.random() > TURN_CHANCE) return;
-    const right = Math.random() < 0.5;
-    const newDir = c.dir > 0 ? (right ? 1 : -1) : right ? -1 : 1;
-    const lane = getRightLaneOffset("z", nsx, newDir);
-    c.axis = "z";
-    c.dir = newDir;
-    c.root.position.x = lane;
-    const ns = NS_ROADS.find((r) => r.x === nsx)!;
-    c.min = ns.z0 + 1.5;
-    c.max = ns.z1 - 1.5;
-    c.turnCd = 4;
-  }
+    if (c.axis === "z") {
+      const nsx = nearestOf(NS_X, c.root.position.x);
+      if (Math.abs(c.root.position.x - nsx) > 3.5) return;
+      const ewz = nearestOf(EW_Z, c.root.position.z);
+      if (Math.abs(c.root.position.z - ewz) > TZ) return;
+      if (!INTERSECTION_SET.has(nsx + "," + ewz)) return;
+      if (Math.random() > TURN_CHANCE) return;
+      const right = Math.random() < 0.5;
+      const newDir = c.dir > 0 ? (right ? 1 : -1) : right ? -1 : 1;
+      const lane = getRightLaneOffset("x", ewz, newDir);
+      // smooth lane change instead of a hard lateral snap
+      c.blend = 1;
+      c.blendFrom = c.root.position.z;
+      c.blendTo = lane;
+      c.axis = "x";
+      c.dir = newDir;
+      const ew = EW_ROADS.find((r) => r.z === ewz)!;
+      c.min = ew.x0 + 1.5;
+      c.max = ew.x1 - 1.5;
+      c.turnCd = 4;
+    } else {
+      const ewz = nearestOf(EW_Z, c.root.position.z);
+      if (Math.abs(c.root.position.z - ewz) > 3.5) return;
+      const nsx = nearestOf(NS_X, c.root.position.x);
+      if (Math.abs(c.root.position.x - nsx) > TZ) return;
+      if (!INTERSECTION_SET.has(nsx + "," + ewz)) return;
+      if (Math.random() > TURN_CHANCE) return;
+      const right = Math.random() < 0.5;
+      const newDir = c.dir > 0 ? (right ? 1 : -1) : right ? -1 : 1;
+      const lane = getRightLaneOffset("z", nsx, newDir);
+      c.blend = 1;
+      c.blendFrom = c.root.position.x;
+      c.blendTo = lane;
+      c.axis = "z";
+      c.dir = newDir;
+      const ns = NS_ROADS.find((r) => r.x === nsx)!;
+      c.min = ns.z0 + 1.5;
+      c.max = ns.z1 - 1.5;
+      c.turnCd = 4;
+    }
 }
 
 function buildRoadGrid(g: THREE.Group) {
@@ -3474,6 +3482,9 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
       max: 70 * S,
       canTurn: i % 3 !== 1,
       turnCd: 0,
+      blend: 0,
+      blendFrom: 0,
+      blendTo: 0,
     });
   }
   // EW Main Road (z = 14)
@@ -3495,6 +3506,9 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
       max: 50 * S,
       canTurn: i % 3 !== 1,
       turnCd: 0,
+      blend: 0,
+      blendFrom: 0,
+      blendTo: 0,
     });
   }
   // Outer NS Roads (x = -28*S and x = 28*S)
@@ -3517,6 +3531,9 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
       max: 55 * S,
       canTurn: i % 3 !== 1,
       turnCd: 0,
+      blend: 0,
+      blendFrom: 0,
+      blendTo: 0,
     });
   }
 }
@@ -4482,11 +4499,23 @@ export function updateCity(anim: CityAnim, dt: number, t: number) {
         if (c.dir < 0 && c.root.position.x < c.min) c.root.position.x = c.max;
       }
     }
-    // always face the direction of travel so no car ever drives backwards
-    c.root.rotation.y =
+    // smooth lateral blend through the corner (soft turn instead of a hard snap)
+    if (c.blend > 0) {
+      c.blend = Math.max(0, c.blend - dt * 2.2);
+      const k = 1 - c.blend; // 0 -> from, 1 -> to
+      const lat = c.blendFrom + (c.blendTo - c.blendFrom) * k;
+      if (c.axis === "z") c.root.position.x = lat;
+      else c.root.position.z = lat;
+    }
+    // ease the heading toward the travel direction (no instant 90° snap)
+    const targetRot =
       c.axis === "z"
         ? (c.dir > 0 ? -Math.PI / 2 : Math.PI / 2)
         : (c.dir > 0 ? 0 : Math.PI);
+    let d = targetRot - c.root.rotation.y;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    c.root.rotation.y += d * Math.min(1, dt * 6);
     c.root.position.y = Math.abs(Math.sin(t * 8 + c.root.position.x)) * 0.015;
   }
 
