@@ -32,6 +32,24 @@ function avgCenter(root: THREE.Object3D, patterns: string[]): THREE.Vector3 | nu
   return acc;
 }
 
+// Bounding box that ignores meshes matching `skip` (e.g. the huge studio
+// shadow plane), so model scaling isn't thrown off by background geometry.
+function computeBB(root: THREE.Object3D, skip?: RegExp): THREE.Box3 {
+  const bb = new THREE.Box3();
+  root.updateMatrixWorld(true);
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!(mesh as any).isMesh) return;
+    if (skip && skip.test(mesh.name || "")) return;
+    const geo = mesh.geometry;
+    if (!geo) return;
+    geo.computeBoundingBox();
+    const b = geo.boundingBox!.clone().applyMatrix4(mesh.matrixWorld);
+    bb.union(b);
+  });
+  return bb;
+}
+
 function loadTex(
   loader: THREE.TextureLoader,
   cache: Record<string, THREE.Texture>,
@@ -122,13 +140,14 @@ export function loadPorscheTemplate(): Promise<void> {
         if (fC && rC) src.rotation.y = Math.atan2(fC.z - rC.z, fC.x - rC.x);
 
         src.updateMatrixWorld(true);
-        const bb = new THREE.Box3().setFromObject(src);
+        const skipShadow = /shadow/i;
+        const bb = computeBB(src, skipShadow);
         const size = new THREE.Vector3();
         bb.getSize(size);
         const longest = Math.max(size.x, size.y, size.z) || 1;
         src.scale.setScalar(2.6 / longest);
 
-        const bb2 = new THREE.Box3().setFromObject(src);
+        const bb2 = computeBB(src, skipShadow);
         src.position.y -= bb2.min.y;
 
         // assign approximated materials by node name
@@ -170,13 +189,13 @@ export function makePorscheCar(): THREE.Group {
   const wheel = m.getObjectByName("e_wheels_tyres-test");
   g.userData.frontWheels = wheel ? [wheel] : [];
 
-  const hlMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff2c0, emissiveIntensity: 0 });
-  for (const sz of [-0.45, 0.45]) {
-    const hl = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), hlMat);
-    hl.position.set(1.25, 0.45, sz);
-    g.add(hl);
-  }
-  g.userData.hlMat = hlMat;
+  // Use the model's own headlight material for night-mode toggling
+  // (no extra front "headlight" meshes added).
+  const headMesh =
+    m.getObjectByName("e_car_glass-e_lights_front") ||
+    m.getObjectByName("e_car_glass-e_xeon_headlight_outer");
+  const hm = headMesh && ((headMesh as THREE.Mesh).material as THREE.MeshStandardMaterial);
+  g.userData.hlMat = hm && (hm as any).isMeshStandardMaterial ? hm : undefined;
   g.userData.isPorsche = true;
   return g;
 }
