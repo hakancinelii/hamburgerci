@@ -4597,9 +4597,16 @@ function makeTrafficLight(face: "ns" | "ew"): { grp: THREE.Group; head: SigHead 
   head.position.set(0, 3.2, 0.18);
   grp.add(head);
   const mk = (color: number, y: number) => {
-    const m = mat(color, 0.5);
-    m.emissive = new THREE.Color(color);
-    m.emissiveIntensity = 0.04;
+    // Havuzdan DEĞİL: her lamba kendi materyalini taşımak zorunda. Paylaşımlı
+    // olduklarında dört direğin on iki lambası yalnızca üç materyale bakıyor
+    // ve updateSignal'in son yazdığı yön kazanıyordu — kuzey-güney ile
+    // doğu-batı hep aynı rengi gösteriyordu.
+    const m = new THREE.MeshStandardMaterial({
+      color,
+      roughness: 0.5,
+      emissive: new THREE.Color(color),
+      emissiveIntensity: 0.04,
+    });
     const s = new THREE.Mesh(sphereGeo(0.2, 12, 10), m);
     s.position.set(0, y, 0);
     head.add(s);
