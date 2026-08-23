@@ -227,7 +227,7 @@ export function buildCity(scene: THREE.Scene, parent: THREE.Group): CityAnim {
   placeTraffic(parent, anim, rand);
   placePedestrians(parent, anim, rand);
   buildParkingLot(parent, anim);
-  placeBus(parent, anim, rand);
+  if (false) placeBus(parent, anim, rand); // otobüs devre dışı (çiftlik önü)
   buildTrafficLights(parent, anim);
   buildSkyline(parent, rand);
   buildFootballField(parent);
@@ -2962,8 +2962,8 @@ function makeCarGLTF(color: number): THREE.Group {
   return g;
 }
 
-export function makeCar(color: number, kind = 0): THREE.Group {
-  if (carTemplate) return makeCarGLTF(color);
+export function makeCar(color: number, kind = 0, ferrari = false): THREE.Group {
+  if (ferrari && carTemplate) return makeCarGLTF(color);
   const g = new THREE.Group();
   let col = color;
 

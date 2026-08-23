@@ -706,7 +706,7 @@ export class ShopScene {
   }
 
   private setupDrive(container: HTMLElement) {
-    const pc = makeCar(0xc0392b, 0);
+    const pc = makeCar(0xc0392b, 0, true);
     pc.position.set(0, 0, 14);
     this.playerHeading = 0;
     pc.rotation.y = 0;
