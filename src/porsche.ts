@@ -99,19 +99,10 @@ function buildMaterial(
 
   const bakes = def.bakes?.texture;
   const nrm = def.Lcqr_NRM?.texture || (t === "CarbonMaterial" ? "normalMapCarbon.jpg" : null);
-  if (bakes) m.aoMap = loadTex(loader, cache, bakes) as THREE.Texture;
-  if (nrm) m.normalMap = loadTex(loader, cache, nrm as string) as THREE.Texture;
+   if (bakes) m.aoMap = loadTex(loader, cache, bakes) as THREE.Texture;
+   if (nrm) m.normalMap = loadTex(loader, cache, nrm as string) as THREE.Texture;
 
-  if (/glass|window|privacy/i.test(low) && !/light/.test(low)) {
-    m.transparent = true;
-    m.opacity = 0.33;
-    m.roughness = 0.05;
-  }
-  if (/light/.test(low)) {
-    m.emissive = new THREE.Color(0xffffff);
-    m.emissiveIntensity = 0.8;
-  }
-  return m;
+   return m;
 }
 
 export function loadPorscheTemplate(): Promise<void> {
