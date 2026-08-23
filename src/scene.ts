@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { ING_MAP, type IngId } from "./data";
 import type { Customer, GameState } from "./state";
 import { getActive, moodOf } from "./state";
-import { buildKasabaTerrain, KASABA } from "./terrain";
+import { buildKasabaTerrain, KASABA, tickWater } from "./terrain";
 import {
   updateCity,
   makeCar,
@@ -3840,6 +3840,7 @@ this.steamParticles = new THREE.Points(geo, mat);
 
   update(state: GameState, dt: number) {
     this.animT += dt;
+    tickWater(this.animT);
     if (!this.cityAnim) return; // world not built yet (model still loading)
     if (this.cityAnim) updateCity(this.cityAnim, dt, this.animT);
     this.checkPedestrianHits();

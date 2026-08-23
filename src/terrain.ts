@@ -261,78 +261,182 @@ function addShopHedges(group: THREE.Group, vegColor: number) {
   hedge(6.9, 6.6, 1.8, 0.8);
 }
 
-// Lake with a road bridge crossing it on the EW main road (z = 14, width 6.4).
-// Keep EW_Z / EW_W in sync with EW_ROADS in city.ts.
+// ── Lake + overpass viaduct ──
+// Lake is ~2x the farm (A11·P2 ≈ 119 x 68) and the EW main road (z=14)
+// crosses it; a raised viaduct (üst geçit) carries the road over the water.
+let waterMatRef: THREE.MeshStandardMaterial | null = null;
+
+function makeNoiseTexture(): THREE.Texture {
+  const s = 256;
+  const c = document.createElement("canvas");
+  c.width = c.height = s;
+  const x = c.getContext("2d")!;
+  x.fillStyle = "#808080";
+  x.fillRect(0, 0, s, s);
+  for (let i = 0; i < 6000; i++) {
+    const v = Math.floor(128 + Math.random() * 90 - 45);
+    x.fillStyle = `rgb(${v},${v},${v})`;
+    const r = 1 + Math.random() * 2;
+    x.fillRect(Math.random() * s, Math.random() * s, r, r);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(10, 10);
+  return t;
+}
+
+export function tickWater(t: number) {
+  if (waterMatRef && waterMatRef.bumpMap) {
+    (waterMatRef.bumpMap as THREE.Texture).offset.set(t * 0.01, t * 0.014);
+  }
+}
+
+function addSimpleTree(group: THREE.Group, x: number, z: number, color: number) {
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.25, 0.35, 2.2, 8),
+    new THREE.MeshStandardMaterial({ color: 0x6b4a2b, roughness: 1 }),
+  );
+  trunk.position.set(x, 1.1, z);
+  trunk.castShadow = true;
+  group.add(trunk);
+  const top = new THREE.Mesh(
+    new THREE.SphereGeometry(1.6, 12, 10),
+    new THREE.MeshStandardMaterial({ color, roughness: 0.9 }),
+  );
+  top.position.set(x, 2.8, z);
+  top.castShadow = true;
+  group.add(top);
+}
+
 function addLakeAndBridge(
   group: THREE.Group,
   concreteMat: THREE.MeshStandardMaterial,
   roadMat: THREE.MeshStandardMaterial,
 ) {
-  const EW_Z = 14;
-  const EW_W = 6.4;
-  const cx = 40;
-  const cz = EW_Z;
-  const R = 24;
+  const cx = 140;
+  const cz = 14; // EW main road (keep in sync with EW_ROADS in city.ts)
+  const RX = 119; // ~farm width
+  const RZ = 68; // ~farm depth  -> lake ~2x the farm
+  const deckH = 3.1;
+  const deckW = 9;
 
-  // lake bed (slightly below water so the grass never bleeds through)
+  // lake bed + sandy beach shore
   const bed = new THREE.Mesh(
-    new THREE.CircleGeometry(R + 1.5, 56),
-    new THREE.MeshStandardMaterial({ color: 0x12404f, roughness: 1 }),
+    new THREE.CircleGeometry(1, 64),
+    new THREE.MeshStandardMaterial({ color: 0x12414f, roughness: 1 }),
   );
   bed.rotation.x = -Math.PI / 2;
-  bed.position.set(cx, -0.35, cz);
-  bed.receiveShadow = true;
+  bed.scale.set(RX + 2, RZ + 2, 1);
+  bed.position.set(cx, -0.4, cz);
   group.add(bed);
 
-  // water surface (just above the grass so it reads as a lake, below the road)
-  const water = new THREE.Mesh(
-    new THREE.CircleGeometry(R, 56),
-    new THREE.MeshStandardMaterial({
-      color: 0x2a7fa0,
-      roughness: 0.12,
-      metalness: 0.15,
-      transparent: true,
-      opacity: 0.82,
-    }),
+  const beach = new THREE.Mesh(
+    new THREE.CircleGeometry(1, 64),
+    new THREE.MeshStandardMaterial({ color: 0xcdb892, roughness: 1 }),
   );
+  beach.rotation.x = -Math.PI / 2;
+  beach.scale.set(RX + 7, RZ + 7, 1);
+  beach.position.set(cx, -0.04, cz);
+  group.add(beach);
+
+  // animated water
+  const waterMat = new THREE.MeshStandardMaterial({
+    color: 0x2f86ad,
+    roughness: 0.18,
+    metalness: 0.2,
+    transparent: true,
+    opacity: 0.87,
+    bumpMap: makeNoiseTexture(),
+    bumpScale: 0.09,
+  });
+  waterMatRef = waterMat;
+  const water = new THREE.Mesh(new THREE.CircleGeometry(1, 64), waterMat);
   water.rotation.x = -Math.PI / 2;
-  water.position.set(cx, 0.0, cz);
+  water.scale.set(RX, RZ, 1);
+  water.position.set(cx, 0.02, cz);
   water.receiveShadow = true;
   group.add(water);
 
-  // bridge deck: raised asphalt slab spanning the lake, sitting on the road line
-  const deckLen = R * 2 + 7;
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(deckLen, 0.32, EW_W + 1.4), roadMat);
-  deck.position.set(cx, 0.07, cz);
+  // small island with trees (off the bridge line)
+  const ix = cx + 38;
+  const iz = cz - 32;
+  const island = new THREE.Mesh(
+    new THREE.CircleGeometry(8, 24),
+    new THREE.MeshStandardMaterial({ color: 0x8d9b5a, roughness: 1 }),
+  );
+  island.rotation.x = -Math.PI / 2;
+  island.position.set(ix, 0.04, iz);
+  group.add(island);
+  addSimpleTree(group, ix + 2, iz + 1, 0x4e7a2f);
+  addSimpleTree(group, ix - 3, iz - 2, 0x5c8a36);
+  addSimpleTree(group, ix + 1, iz - 4, 0x3f6b2a);
+
+  // ── viaduct (üst geçit) on the EW road line ──
+  const deckLen = RX * 2 - 30;
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(deckLen, 0.45, deckW), roadMat);
+  deck.position.set(cx, deckH, cz);
   deck.castShadow = true;
   deck.receiveShadow = true;
   group.add(deck);
 
-  // side rails / parapets
-  for (const sz of [-(EW_W / 2 + 0.8), EW_W / 2 + 0.8]) {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(deckLen, 0.55, 0.18), concreteMat);
-    rail.position.set(cx, 0.4, cz + sz);
+  // parapets
+  for (const sz of [-(deckW / 2 + 0.25), deckW / 2 + 0.25]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(deckLen, 0.7, 0.35), concreteMat);
+    rail.position.set(cx, deckH + 0.45, cz + sz);
     rail.castShadow = true;
     group.add(rail);
   }
 
-  // support piers descending into the water
-  for (const px of [cx - 14, cx, cx + 14]) {
-    const pier = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.7, 0.85, 1.0, 14),
-      concreteMat,
-    );
-    pier.position.set(px, -0.12, cz);
-    pier.castShadow = true;
-    group.add(pier);
+  // twin piers + cross-beams (placed beside the road so they don't clip it)
+  const pierTop = deckH - 0.25;
+  const pierBot = -0.4;
+  const pierH = pierTop - pierBot;
+  const pierCY = (pierTop + pierBot) / 2;
+  const pierZ = deckW / 2 + 1;
+  const xs: number[] = [];
+  for (let x = cx - RX + 18; x <= cx + RX - 18; x += 28) xs.push(x);
+  for (const x of xs) {
+    for (const sz of [cz - pierZ, cz + pierZ]) {
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(1.8, pierH, 1.8), concreteMat);
+      pier.position.set(x, pierCY, sz);
+      pier.castShadow = true;
+      group.add(pier);
+    }
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.8, pierZ * 2), concreteMat);
+    beam.position.set(x, deckH - 0.4, cz);
+    group.add(beam);
   }
 
-  // short approach ramps blend the deck into the surrounding grass
-  for (const sx of [-(deckLen / 2 + 3), deckLen / 2 + 3]) {
-    const ramp = new THREE.Mesh(new THREE.BoxGeometry(6, 0.2, EW_W + 1.4), concreteMat);
-    ramp.position.set(cx + sx, 0.0, cz);
-    ramp.receiveShadow = true;
+  // approach ramps from the flat road up onto the deck (at each shore)
+  for (const side of [-1, 1] as const) {
+    const shoreX = side < 0 ? cx - RX : cx + RX;
+    const deckEndX = side < 0 ? cx - deckLen / 2 : cx + deckLen / 2;
+    const rl = Math.abs(deckEndX - shoreX);
+    const rcx = (shoreX + deckEndX) / 2;
+    const ang = Math.atan2(deckH - 0.02, rl);
+    const ramp = new THREE.Mesh(new THREE.BoxGeometry(rl, 0.4, deckW), roadMat);
+    ramp.rotation.z = Math.sign(deckEndX - shoreX) * ang;
+    ramp.position.set(rcx, (deckH + 0.02) / 2, cz);
+    ramp.castShadow = true;
     group.add(ramp);
+  }
+
+  // lamp posts along the parapets
+  for (let x = cx - deckLen / 2 + 10; x <= cx + deckLen / 2 - 10; x += 32) {
+    for (const sz of [cz - deckW / 2 - 0.3, cz + deckW / 2 + 0.3]) {
+      const post = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.1, 0.1, 1.4, 8),
+        new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.6 }),
+      );
+      post.position.set(x, deckH + 1.1, sz);
+      group.add(post);
+      const lamp = new THREE.Mesh(
+        new THREE.SphereGeometry(0.18, 10, 8),
+        new THREE.MeshStandardMaterial({ color: 0xfff2c0, emissive: 0xffe9a8, emissiveIntensity: 0.7 }),
+      );
+      lamp.position.set(x, deckH + 1.85, sz);
+      group.add(lamp);
+    }
   }
 }
 
