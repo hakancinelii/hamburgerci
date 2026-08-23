@@ -6,6 +6,7 @@ import { buildKasabaTerrain, KASABA } from "./terrain";
 import {
   updateCity,
   makeCar,
+  loadCarTemplate,
   setHeadlights,
   type CityAnim,
   ROAD_BANDS,
@@ -315,7 +316,9 @@ export class ShopScene {
     this.renderer.toneMappingExposure = 1.05;
     container.appendChild(this.renderer.domElement);
 
-    this.buildWorld();
+    // Preload the GLTF car model, then build the world.
+    // If loading fails, buildWorld still runs and cars fall back to box models.
+    loadCarTemplate().finally(() => this.buildWorld());
     this.burgerRoot.position.set(0.15, 1.28, 0.15);
     this.scene.add(this.burgerRoot);
 
@@ -3833,6 +3836,7 @@ this.steamParticles = new THREE.Points(geo, mat);
 
   update(state: GameState, dt: number) {
     this.animT += dt;
+    if (!this.cityAnim) return; // world not built yet (model still loading)
     if (this.cityAnim) updateCity(this.cityAnim, dt, this.animT);
     this.checkPedestrianHits();
     this.gameState = state;

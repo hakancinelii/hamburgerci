@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 const rng = (seed: number) => {
   let s = seed >>> 0;
@@ -2876,7 +2877,89 @@ function buildTrees(g: THREE.Group, rand: () => number) {
   }
 }
 
+/* ── Real GLTF car model (Three.js ferrari.glb) ──
+   Loaded once; makeCar() clones it so every car is the detailed model. */
+let carTemplate: THREE.Object3D | null = null;
+
+export function loadCarTemplate(): Promise<void> {
+  return new Promise((resolve) => {
+    const loader = new GLTFLoader();
+    loader.load(
+      "/models/ferrari.glb",
+      (gltf) => {
+        const src = gltf.scene;
+        // orient the model so its forward (front wheels) points to +X
+        const fl = src.getObjectByName("wheel_fl");
+        const fr = src.getObjectByName("wheel_fr");
+        if (fl && fr) {
+          const fx = (fl.position.x + fr.position.x) / 2;
+          const fz = (fl.position.z + fr.position.z) / 2;
+          src.rotation.y = Math.atan2(fz, fx);
+        }
+        src.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(src);
+        const size = new THREE.Vector3();
+        box.getSize(size);
+        const longest = Math.max(size.x, size.y, size.z) || 1;
+        src.scale.setScalar(2.6 / longest);
+        const box2 = new THREE.Box3().setFromObject(src);
+        src.position.y -= box2.min.y; // sit on the ground
+        carTemplate = src;
+        resolve();
+      },
+      undefined,
+      () => resolve(), // on error: fallback to box cars
+    );
+  });
+}
+
+export function getCarTemplate(): THREE.Object3D | null {
+  return carTemplate;
+}
+
+function makeCarGLTF(color: number): THREE.Group {
+  const g = new THREE.Group();
+  const m = (carTemplate as THREE.Object3D).clone(true);
+  // clone materials per-instance so each car can be tinted independently
+  m.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if ((mesh as any).isMesh && mesh.material) {
+      mesh.material = Array.isArray(mesh.material)
+        ? mesh.material.map((mm: THREE.Material) => mm.clone())
+        : (mesh.material as THREE.Material).clone();
+    }
+  });
+  const body = m.getObjectByName("body");
+  if (body) {
+    const bm = (body as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    if (bm && bm.color) bm.color.set(color);
+  }
+  g.add(m);
+
+  const fw: THREE.Object3D[] = [];
+  const fl = m.getObjectByName("wheel_fl");
+  const fr = m.getObjectByName("wheel_fr");
+  if (fl) fw.push(fl);
+  if (fr) fw.push(fr);
+  g.userData.frontWheels = fw;
+
+  const hlMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xfff2c0,
+    emissiveIntensity: 0.0,
+  });
+  for (const sz of [-0.45, 0.45]) {
+    const hl = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), hlMat);
+    hl.position.set(1.25, 0.45, sz);
+    g.add(hl);
+  }
+  g.userData.hlMat = hlMat;
+  g.userData.isGLTF = true;
+  return g;
+}
+
 export function makeCar(color: number, kind = 0): THREE.Group {
+  if (carTemplate) return makeCarGLTF(color);
   const g = new THREE.Group();
   let col = color;
 
