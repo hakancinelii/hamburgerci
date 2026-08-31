@@ -57,7 +57,9 @@ function loadTex(
 ): THREE.Texture | null {
   if (!file) return null;
   if (cache[file]) return cache[file];
-  const t = loader.load("/models/porsche/textures/" + file);
+  // materials.json dokuları hâlâ .jpg adıyla çağırıyor; dosyalar
+  // tools/optimize-models.mjs tarafından 1024² webp'ye çevrildi.
+  const t = loader.load("/models/porsche/textures/" + file.replace(/\.(jpg|png)$/i, ".webp"));
   t.colorSpace = THREE.NoColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   cache[file] = t;

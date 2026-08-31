@@ -5,9 +5,9 @@ export const KASABA = {
   id: "kasaba",
   name: "Kasaba",
   ground: {
-    grass: "/gen/ground_grass.png",
-    concrete: "/gen/ground_concrete.png",
-    road: "/gen/ground_asphalt.png",
+    grass: "/gen/ground_grass.webp",
+    concrete: "/gen/ground_concrete.webp",
+    road: "/gen/ground_asphalt.webp",
     grassTint: "#86b06a",
     concreteTint: "#9aa1a9",
     roadTint: "#4a5058",

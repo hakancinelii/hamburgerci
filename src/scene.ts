@@ -22,9 +22,15 @@ import {
   resetCityBuildings,
   type BuildingInfo,
   setCityNightMode,
+  foldGroup,
 } from "./city";
 import * as sfx from "./audio";
 import { loadPorscheTemplate, makePorscheCar, getPorscheTemplate } from "./porsche";
+
+/** Çizim çözünürlüğünün üst sınırı. Uyarlamalı ölçekleyici bu tavanın
+ *  altına iner, üstüne çıkmaz — iki yerde ayrı ayrı yazıldığında biri
+ *  diğerini sessizce ezdiği için tek kaynaktan okunuyor. */
+const PIXEL_RATIO_CAP = 1.0;
 
 function makeLabelSprite(text: string): THREE.Sprite {
   const c = document.createElement("canvas");
@@ -309,7 +315,7 @@ export class ShopScene {
       antialias: true,
       powerPreference: "high-performance",
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.0));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, PIXEL_RATIO_CAP));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -329,8 +335,10 @@ export class ShopScene {
 
     this.prepLight = new THREE.PointLight(0xffd9a0, 1.4, 7, 2);
     this.prepLight.position.set(0.2, 2.8, 0.3);
-    this.prepLight.castShadow = true;
-    this.prepLight.shadow.mapSize.set(512, 512);
+    // Nokta ışığın gölgesi cube map'tir: her kare altı ayrı gölge geçişi
+    // demek. Tezgahın gölgesini zaten güneş ışığı veriyor, bu altı geçiş
+    // görsele neredeyse hiçbir şey katmadan kareyi uzatıyordu.
+    this.prepLight.castShadow = false;
     this.scene.add(this.prepLight);
 
     this.neonLight = new THREE.PointLight(0xff4466, 1.8, 10, 2);
@@ -354,6 +362,10 @@ export class ShopScene {
       if (k === "b" && !e.repeat) this.togglePayment();
       if (k === "n" && !e.repeat) this.toggleNight();
       if (k === "escape") this.exitDrive();
+      if (e.key === "F3" && !e.repeat) {
+        e.preventDefault();
+        this.togglePerfHud();
+      }
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.key.toLowerCase()));
     this.setupCoords(container);
@@ -523,6 +535,35 @@ export class ShopScene {
     this.makeNightSky();
     // the main avenue in front of the shop is named after Atatürk
     this.makeStreetSign("Mustafa Kemal Atatürk Caddesi", 8.5, 11.5);
+    this.foldShopGeometry();
+  }
+
+  /* ── Dükkânın sabit parçalarını katla ──
+     Duvarlar, tezgâh gövdesi, mutfak, cephe ve dış donatı 450 küsur ayrı mesh
+     ediyor ve hiçbiri kıpırdamıyor. Aynı materyali kullananlar tek geometride
+     birleşiyor.
+
+     Katlama, işareti olan hiçbir şeye dokunmuyor (foldGroup, userData taşıyan
+     alt ağaçları ve ışıkları atlar); burada ayrıca çalışma zamanında referansı
+     tutulan gruplar da elle korunuyor — hamburger yığını, buhar, sipariş
+     tezgâhı, menü tabelası, gece göğü ve şehrin kendisi. */
+  private foldShopGeometry() {
+    const keep = new Set<THREE.Object3D>();
+    for (const o of [
+      this.burgerRoot,
+      this.terrainGroup,
+      this.prepGroup,
+      this.handle,
+      this.menuBoard,
+      this.steamParticles,
+      this.starsGroup,
+      this.moonGroup,
+      this.coordGroup,
+      this.parcelGroup,
+    ]) {
+      if (o) keep.add(o);
+    }
+    foldGroup(this.scene, new Set(), keep);
   }
 
   private makeStreetSign(text: string, x: number, z: number) {
@@ -4030,6 +4071,136 @@ this.steamParticles = new THREE.Points(geo, mat);
 
   render() {
     this.renderer.render(this.scene, this.camera);
+    this.adaptResolution();
+    if (this.perfEl) this.updatePerfHud();
+  }
+
+  /* ── Uyarlanır çözünürlük ──
+     Geometri tarafında ne yapılırsa yapılsın, kare bütçesini asıl belirleyen
+     şey donanım: aynı sahne bir dizüstünün tümleşik kartında masaüstünün
+     dörtte biri hızda çizilebiliyor. Kareler uzamaya başlarsa çizim
+     çözünürlüğü sessizce düşüyor, rahatladığında geri yükseliyor. Böylece
+     akıcılık sabit kalıyor, bedeli keskinlikten ödeniyor.
+
+     Ölçüt kare süresinin ortalaması değil: ortalama, arada bir gelen uzun
+     kareleri gizler ve asıl rahatsız eden onlardır. */
+  private resScale = 1;
+  private resSamples: number[] = [];
+  private resLastChange = 0;
+  private resPrevFrame = 0;
+  private resFailedAt = Infinity; // bu ölçekte bir kez zorlandık, geri dönme
+  private resWarmupUntil = 0;
+  private resPrograms = -1;
+  private readonly resCeiling = Math.min(window.devicePixelRatio, PIXEL_RATIO_CAP);
+
+  private adaptResolution() {
+    const now = performance.now();
+    const frameMs = now - this.resPrevFrame;
+    this.resPrevFrame = now;
+    // ilk kare ve sekme arka plandayken biriken sıçramalar ölçüme girmesin
+    if (frameMs <= 0 || frameMs > 100) return;
+
+    // Isınma: ilk saniyeler gölgelendirici derlemesi ve doku yüklemesiyle
+    // geçiyor, kareler doğal olarak uzun. Bunları ölçüme katmak çözünürlüğü
+    // daha oyun başlamadan düşürürdü.
+    if (this.resWarmupUntil === 0) this.resWarmupUntil = now + 4000;
+    if (now < this.resWarmupUntil) return;
+
+    // Gölgelendirici sayısı değiştiyse (gece moduna geçiş gibi) yeni programlar
+    // derleniyor demektir; o turun kareleri ölçüyü bozar.
+    const programs = this.renderer.info.programs?.length ?? 0;
+    if (programs !== this.resPrograms) {
+      this.resPrograms = programs;
+      this.resSamples.length = 0;
+      this.resWarmupUntil = now + 1500;
+      return;
+    }
+
+    this.resSamples.push(frameMs);
+    if (this.resSamples.length < 60) return;
+
+    const sorted = [...this.resSamples].sort((a, b) => a - b);
+    const p50 = sorted[Math.floor(sorted.length * 0.5)];
+    const p90 = sorted[Math.floor(sorted.length * 0.9)];
+    this.resSamples.length = 0;
+
+    if (now - this.resLastChange < 1500) return; // sık sık ölçek değiştirip titretme
+
+    // Zorlanılan ölçek sonsuza kadar yasaklı kalmasın: yük geçiciyse (bir kerelik
+    // yükleme, arka planda bir sekme) yarım dakika sonra yeniden denenir.
+    if (now - this.resLastChange > 30000) this.resFailedAt = Infinity;
+
+    let next = this.resScale;
+    if (p90 > 20) {
+      // uzun kareler asıl rahatsız eden şey: onlar için tepe ölçüsüne bakılır
+      this.resFailedAt = this.resScale;
+      next = Math.max(0.6, this.resScale - 0.15);
+    } else if (p50 < 17.2 && this.resScale < 1) {
+      // Yükselme kararı tipik kareye bakar. Ekran senkronu kare süresini
+      // 16.7 ms'ye sabitlediği için eşik bunun hemen üstünde olmak zorunda;
+      // ayrıca tepe ölçüsüne bakılsaydı tek bir sıçrama yükselmeyi süresiz
+      // engeller, çözünürlük bir kez indikten sonra bir daha çıkmazdı.
+      const candidate = Math.min(1, this.resScale + 0.1);
+      if (candidate < this.resFailedAt) next = candidate;
+    }
+
+    if (next === this.resScale) return;
+    this.resScale = next;
+    this.resLastChange = now;
+    this.renderer.setPixelRatio(this.resCeiling * next);
+  }
+
+  /* ── Performans göstergesi (F3) ──
+     Kare süresi ve çizim çağrısı olmadan optimizasyonun işe yarayıp
+     yaramadığı tahminden ibaret kalıyor. Varsayılan kapalı. */
+  private perfEl: HTMLDivElement | null = null;
+  private perfFrames = 0;
+  private perfLast = 0;
+  private perfWorst = 0;
+  private perfPrevFrame = 0;
+
+  togglePerfHud() {
+    if (this.perfEl) {
+      this.perfEl.remove();
+      this.perfEl = null;
+      return;
+    }
+    const el = document.createElement("div");
+    el.id = "perf-hud";
+    el.style.cssText =
+      "position:fixed;left:8px;bottom:8px;z-index:9999;background:rgba(12,16,22,.82);" +
+      "color:#9fe8b0;font:11px/1.5 ui-monospace,Menlo,monospace;padding:8px 10px;" +
+      "border-radius:8px;border:1px solid rgba(159,232,176,.25);white-space:pre;pointer-events:none";
+    el.textContent = "ölçülüyor…";
+    document.body.appendChild(el);
+    this.perfEl = el;
+    this.perfFrames = 0;
+    this.perfLast = performance.now();
+    this.perfWorst = 0;
+    this.perfPrevFrame = performance.now();
+  }
+
+  private updatePerfHud() {
+    const now = performance.now();
+    const frameMs = now - this.perfPrevFrame;
+    this.perfPrevFrame = now;
+    if (frameMs > this.perfWorst) this.perfWorst = frameMs;
+    this.perfFrames++;
+
+    const elapsed = now - this.perfLast;
+    if (elapsed < 500) return;
+
+    const fps = (this.perfFrames * 1000) / elapsed;
+    const info = this.renderer.info;
+    const mem = info.memory;
+    this.perfEl!.textContent =
+      `${fps.toFixed(0)} FPS   ort ${(elapsed / this.perfFrames).toFixed(1)} ms   en kötü ${this.perfWorst.toFixed(1)} ms\n` +
+      `çizim çağrısı ${info.render.calls}   üçgen ${info.render.triangles.toLocaleString("tr-TR")}\n` +
+      `geometri ${mem.geometries}   doku ${mem.textures}   program ${info.programs?.length ?? 0}   ` +
+      `çözünürlük ×${this.resScale.toFixed(2)}`;
+    this.perfFrames = 0;
+    this.perfLast = now;
+    this.perfWorst = 0;
   }
 
   dispose() {

@@ -4,3 +4,5 @@ _legacy
 *.local
 .DS_Store
 .vercel
+public/models/_src/
+public/_src_gen/

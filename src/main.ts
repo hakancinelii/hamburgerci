@@ -142,6 +142,9 @@ const state: GameState = createState();
 const scene = new ShopScene(app);
 const tutorial = new Tutorial();
 
+// Geliştirme sırasında sahneyi konsoldan incelemek için (üretim paketine girmez)
+if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).scene = scene;
+
 // Current user session & URL parameter auto-fill
 let currentUser: UserAccount | null = getCurrentUser();
 const detectedHandle = detectXHandleFromUrl();
