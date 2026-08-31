@@ -101,19 +101,10 @@ function buildMaterial(
 
   const bakes = def.bakes?.texture;
   const nrm = def.Lcqr_NRM?.texture || (t === "CarbonMaterial" ? "normalMapCarbon.jpg" : null);
-  if (bakes) m.aoMap = loadTex(loader, cache, bakes) as THREE.Texture;
-  if (nrm) m.normalMap = loadTex(loader, cache, nrm as string) as THREE.Texture;
+   if (bakes) m.aoMap = loadTex(loader, cache, bakes) as THREE.Texture;
+   if (nrm) m.normalMap = loadTex(loader, cache, nrm as string) as THREE.Texture;
 
-  if (/glass|window|privacy/i.test(low) && !/light/.test(low)) {
-    m.transparent = true;
-    m.opacity = 0.33;
-    m.roughness = 0.05;
-  }
-  if (/light/.test(low)) {
-    m.emissive = new THREE.Color(0xffffff);
-    m.emissiveIntensity = 0.8;
-  }
-  return m;
+   return m;
 }
 
 export function loadPorscheTemplate(): Promise<void> {
@@ -190,6 +181,22 @@ export function makePorscheCar(): THREE.Group {
 
   const wheel = m.getObjectByName("e_wheels_tyres-test");
   g.userData.frontWheels = wheel ? [wheel] : [];
+
+  // Player car: metallic red body
+  m.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!(mesh as any).isMesh) return;
+    const nm = mesh.name || (mesh.parent && mesh.parent.name) || "";
+    if (!/paint|body/i.test(nm)) return;
+    const mat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+    if (mat && (mat as any).isMeshStandardMaterial) {
+      const cm = mat.clone();
+      cm.color = new THREE.Color(0xb1120f);
+      cm.metalness = 0.9;
+      cm.roughness = 0.22;
+      mesh.material = cm;
+    }
+  });
 
   // Use the model's own headlight material for night-mode toggling
   // (no extra front "headlight" meshes added).

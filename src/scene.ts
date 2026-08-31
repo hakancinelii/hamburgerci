@@ -7,6 +7,7 @@ import {
   updateCity,
   makeCar,
   loadCarTemplate,
+  loadHorseTemplates,
   setHeadlights,
   type CityAnim,
   ROAD_BANDS,
@@ -25,6 +26,11 @@ import {
 } from "./city";
 import * as sfx from "./audio";
 import { loadPorscheTemplate, makePorscheCar, getPorscheTemplate } from "./porsche";
+
+/** Çizim çözünürlüğünün üst sınırı. Uyarlamalı ölçekleyici bu tavanın
+ *  altına iner, üstüne çıkmaz — iki yerde ayrı ayrı yazıldığında biri
+ *  diğerini sessizce ezdiği için tek kaynaktan okunuyor. */
+const PIXEL_RATIO_CAP = 1.0;
 
 function makeLabelSprite(text: string): THREE.Sprite {
   const c = document.createElement("canvas");
@@ -193,7 +199,6 @@ export class ShopScene {
   sunLight!: THREE.DirectionalLight;
   fillLight!: THREE.DirectionalLight;
   warmLight!: THREE.PointLight;
-  coolLight!: THREE.PointLight;
   starsGroup: THREE.Points | null = null;
   moonGroup: THREE.Group | null = null;
   nightMode = false;
@@ -310,7 +315,7 @@ export class ShopScene {
       antialias: true,
       powerPreference: "high-performance",
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, PIXEL_RATIO_CAP));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -321,7 +326,7 @@ export class ShopScene {
     // Preload both the Ferrari (traffic/park/gas cars) and the Porsche
     // (player car) models, then build the world and the player car.
     // Each loader resolves even on error (falls back to box cars).
-    Promise.all([loadCarTemplate(), loadPorscheTemplate()]).finally(() => {
+    Promise.all([loadCarTemplate(), loadPorscheTemplate(), loadHorseTemplates()]).finally(() => {
       this.buildWorld();
       this.setupDrive(container);
     });
@@ -1681,13 +1686,13 @@ export class ShopScene {
     this.sunLight = new THREE.DirectionalLight(0xfff2d8, 1.35);
     this.sunLight.position.set(8, 16, 10);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 1;
-    this.sunLight.shadow.camera.far = 120;
-    this.sunLight.shadow.camera.left = -40;
-    this.sunLight.shadow.camera.right = 40;
-    this.sunLight.shadow.camera.top = 40;
-    this.sunLight.shadow.camera.bottom = -30;
+    this.sunLight.shadow.camera.far = 110;
+    this.sunLight.shadow.camera.left = -36;
+    this.sunLight.shadow.camera.right = 36;
+    this.sunLight.shadow.camera.top = 32;
+    this.sunLight.shadow.camera.bottom = -28;
     this.sunLight.shadow.bias = -0.00025;
     this.sunLight.shadow.normalBias = 0.02;
     this.scene.add(this.sunLight);
@@ -1699,10 +1704,6 @@ export class ShopScene {
     this.warmLight = new THREE.PointLight(0xffb060, 0.7, 12, 2);
     this.warmLight.position.set(-2.5, 3.2, -2);
     this.scene.add(this.warmLight);
-
-    this.coolLight = new THREE.PointLight(0x88ccee, 0.4, 10, 2);
-    this.coolLight.position.set(3, 3, -3);
-    this.scene.add(this.coolLight);
   }
 
   private makeNightSky() {
@@ -4090,7 +4091,7 @@ this.steamParticles = new THREE.Points(geo, mat);
   private resFailedAt = Infinity; // bu ölçekte bir kez zorlandık, geri dönme
   private resWarmupUntil = 0;
   private resPrograms = -1;
-  private readonly resCeiling = Math.min(window.devicePixelRatio, 1.25);
+  private readonly resCeiling = Math.min(window.devicePixelRatio, PIXEL_RATIO_CAP);
 
   private adaptResolution() {
     const now = performance.now();

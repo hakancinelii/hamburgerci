@@ -983,24 +983,7 @@ export function makeCustomParkingLot(b: { id: string; x: number; z: number; w: n
 export function registerParkingSpots(anim: CityAnim) {
   const spots: { x: number; z: number; ry: number }[] = [];
   
-  // ── Default Expanded Restaurant Parking Lot (Side + Back of Shop) ──
-  // 1) Side Lot (East of Shop, X ≈ 10.5 & 16.5)
-  const sideZRows = [2.2, -0.8, -3.8];
-  for (const sz of sideZRows) {
-    // West-facing bay (towards shop)
-    spots.push({ x: 10.5, z: sz, ry: -Math.PI / 2 });
-    // East-facing bay (towards east border)
-    spots.push({ x: 16.5, z: sz, ry: Math.PI / 2 });
-  }
-
-  // 2) Back Lot (North / Behind Shop, Z ≈ -11.0 & -18.0)
-  const backXCols = [-5.5, -2.5, 0.5, 3.5, 6.5, 9.5, 12.5, 15.5];
-  for (const bx of backXCols) {
-    // South-facing bay (towards shop rear)
-    spots.push({ x: bx, z: -11.0, ry: 0 });
-    // North-facing bay (towards north border)
-    spots.push({ x: bx, z: -18.0, ry: Math.PI });
-  }
+  // (Ada 1 varsayılan park alanı kaldırıldı — sadece editörden eklenenler kullanılır)
 
   // ── Custom Built Lots from City Editor ──
   for (const b of anim.buildings.values()) {
@@ -2228,7 +2211,9 @@ function buildFarm(g: THREE.Group, r: { x0: number; x1: number; z0: number; z1: 
     const loop = idx % 2 === 0 ? horseLoop1 : horseLoop2;
     const startPointIdx = idx * 2 % loop.length;
     const startPos = loop[startPointIdx].clone();
-    const horseMesh = makeHorseModel(hData.coat, hData.mane, hData.star);
+    const horseMesh = horseTemplates.length
+      ? horseTemplates[idx % horseTemplates.length].clone(true)
+      : makeHorseModel(hData.coat, hData.mane, hData.star);
     horseMesh.position.copy(startPos);
     g.add(horseMesh);
 
@@ -3051,6 +3036,63 @@ function orientCarTemplate(src: THREE.Object3D) {
   src.updateMatrixWorld(true);
 }
 
+// ── Farm horse GLTF models (replace the primitive makeHorseModel) ──
+// Drop the 3 Sketchfab horse .glb files into public/models/horses/ named
+// horse1.glb / horse2.glb / horse3.glb. If a file is missing the loader
+// silently skips it and the primitive horse is used as a fallback.
+let horseTemplates: THREE.Group[] = [];
+const HORSE_FILES = [
+  "/models/horses/horse1.glb",
+  "/models/horses/horse2.glb",
+  "/models/horses/horse3.glb",
+];
+// If a model faces a different forward axis, adjust its yaw (radians) here.
+const HORSE_YAW = [0, 0, 0];
+const HORSE_TARGET_LEN = 3.2;
+
+export function loadHorseTemplates(): Promise<void> {
+  return new Promise((resolve) => {
+    const draco = new DRACOLoader();
+    draco.setDecoderPath("/draco/");
+    const loader = new GLTFLoader();
+    loader.setDRACOLoader(draco);
+    let remaining = HORSE_FILES.length;
+    let finished = false;
+    const finish = () => {
+      remaining -= 1;
+      if (remaining <= 0 && !finished) {
+        finished = true;
+        resolve();
+      }
+    };
+    HORSE_FILES.forEach((url, i) => {
+      loader.load(
+        url,
+        (gltf) => {
+          const src = gltf.scene;
+          src.rotation.y = HORSE_YAW[i] || 0;
+          src.updateMatrixWorld(true);
+          const box = new THREE.Box3().setFromObject(src);
+          const size = new THREE.Vector3();
+          box.getSize(size);
+          const horiz = Math.max(size.x, size.z) || 1;
+          src.scale.setScalar(HORSE_TARGET_LEN / horiz);
+          const box2 = new THREE.Box3().setFromObject(src);
+          src.position.y -= box2.min.y; // sit on the ground
+          horseTemplates.push(src);
+          finish();
+        },
+        undefined,
+        () => finish(), // missing/failed -> skip, fallback to primitive horse
+      );
+    });
+  });
+}
+
+export function getHorseTemplates(): THREE.Group[] {
+  return horseTemplates;
+}
+
 /** Modelin düz gri boyasını düzeltir: jant/göbek/fren -> gümüş metal,
  *  camlar -> koyu tonlu cam. Klonlar bu materyalleri paylaşır, bu yüzden
  *  düzeltme araç başına değil şablon üzerinde bir kez yapılır.
@@ -3778,7 +3820,7 @@ function endBusStop(anim: CityAnim) {
 
 function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
   // NS Main Road (x = -14)
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 9; i++) {
     const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 11));
     const dir = i % 2 === 0 ? 1 : -1;
     const laneX = getRightLaneOffset("z", -14, dir);
@@ -3802,7 +3844,7 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
     });
   }
   // EW Main Road (z = 14)
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 8; i++) {
     const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 11));
     const dir = i % 2 === 0 ? 1 : -1;
     const laneZ = getRightLaneOffset("x", 14, dir);
@@ -3826,7 +3868,7 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
     });
   }
   // Outer NS Roads (x = -28*S and x = 28*S)
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 6; i++) {
     const car = makeCar(CAR[Math.floor(rand() * CAR.length)], Math.floor(rand() * 11));
     const z = -20 * S + i * 16 * S * 0.5;
     const roadX = (i % 2 === 0 ? -28 : 28) * S;
@@ -3855,6 +3897,7 @@ function placeTraffic(g: THREE.Group, anim: CityAnim, rand: () => number) {
 
 
 function buildParkingLot(g: THREE.Group, anim: CityAnim) {
+  return; // Ada 1 (A11) park alanı kaldırıldı
   // ── High-Quality Expanded Parking Lot (Side + Rear of Shop) ──
   const asphalt = mat(0x272b30, 0.95);
   const lineMat = mat(0xffffff, 0.6);
